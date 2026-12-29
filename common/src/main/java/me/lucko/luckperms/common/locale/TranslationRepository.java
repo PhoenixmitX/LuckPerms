@@ -96,6 +96,8 @@ public class TranslationRepository {
                 refresh();
             } catch (Exception e) {
                 // ignore
+            } finally {
+                this.plugin.getBytebin().closeIdleConnections();
             }
         });
     }

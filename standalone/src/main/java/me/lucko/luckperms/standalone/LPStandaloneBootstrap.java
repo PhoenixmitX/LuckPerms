@@ -30,6 +30,8 @@ import me.lucko.luckperms.common.plugin.bootstrap.BootstrappedWithLoader;
 import me.lucko.luckperms.common.plugin.classpath.ClassPathAppender;
 import me.lucko.luckperms.common.plugin.classpath.JarInJarClassPathAppender;
 import me.lucko.luckperms.common.plugin.logging.Log4jPluginLogger;
+import me.lucko.luckperms.common.plugin.scheduler.JavaSchedulerAdapter;
+import me.lucko.luckperms.common.plugin.scheduler.SchedulerAdapter;
 import me.lucko.luckperms.library.LPLibraryBootstrap;
 import me.lucko.luckperms.library.LuckPermsLibrary;
 import me.lucko.luckperms.library.PlayerPlatform;
@@ -59,6 +61,12 @@ public class LPStandaloneBootstrap extends LPLibraryBootstrap<StandaloneSender> 
                 .useConfigFile(true), PlayerPlatform.of(StandaloneSender.class, StandaloneSender::getUniqueId, StandaloneSender::getName));
         this.loader = loader;
         this.classPathAppender = classPathAppender;
+    }
+
+    @Override
+    protected SchedulerAdapter createScheduler() {
+        // this is what keeps the app running if there is no terminal, for example in a container
+        return new JavaSchedulerAdapter(this);
     }
 
     @Override

@@ -135,6 +135,14 @@ public class IntegrationTest {
         TestPluginProvider.use(tempDir, (app, bootstrap, plugin) -> assertNotNull(app.getApi().getPlayerAdapter(StandaloneSender.class)));
     }
 
+    @Test
+    public void testKeepsRunningWithoutTerminal(@TempDir Path tempDir) {
+        TestPluginProvider.use(tempDir, (app, bootstrap, plugin) -> {
+            // the scheduler is the only thing which prevents the jvm from exiting
+            assertTrue(Thread.getAllStackTraces().keySet().stream().anyMatch(thread -> thread.getName().equals("luckperms-scheduler") && !thread.isDaemon()));
+        });
+    }
+
     private static long countTestNodes(PermissionHolder holder) {
         return holder.data().toCollection().stream().filter(node -> node.getKey().startsWith("test.")).count();
     }

@@ -47,6 +47,8 @@ import java.util.Collection;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ForkJoinTask;
 
 /**
  * Bootstrap for LuckPerms running inside of another application.
@@ -94,9 +96,15 @@ public class LPLibraryBootstrap<P> implements LuckPermsBootstrap {
         this.dataSource = builder.getDataSource();
         this.platform = platform;
 
-        this.schedulerAdapter = new JavaSchedulerAdapter(this);
+        this.schedulerAdapter = createScheduler();
         this.plugin = createPlugin();
         this.sessionManager = new UserSessionManager<>(this.plugin);
+    }
+
+    // called by the constructor
+    protected SchedulerAdapter createScheduler() {
+        // the application decides how long it is running, so don't prevent it from exiting
+        return new JavaSchedulerAdapter(this, true);
     }
 
     // called by the constructor
@@ -106,6 +114,16 @@ public class LPLibraryBootstrap<P> implements LuckPermsBootstrap {
 
     public LPLibraryPlugin<P> getPlugin() {
         return this.plugin;
+    }
+
+    /**
+     * Gets if the current thread is one of the threads used to execute asynchronous tasks.
+     *
+     * @return if this is a worker thread
+     */
+    boolean isWorkerThread() {
+        ForkJoinPool pool = ForkJoinTask.getPool();
+        return pool != null && pool == this.schedulerAdapter.async();
     }
 
     PlayerPlatform<P> getPlatform() {

@@ -43,6 +43,14 @@ public class AbstractHttpClient {
         this.okHttp = okHttp;
     }
 
+    /**
+     * Closes the connections which are kept open for further requests. They have a thread which prevents the JVM from
+     * exiting.
+     */
+    public void closeIdleConnections() {
+        this.okHttp.connectionPool().evictAll();
+    }
+
     protected Response makeHttpRequest(Request request) throws IOException, UnsuccessfulRequestException {
         Response response = this.okHttp.newCall(request).execute();
         if (!response.isSuccessful()) {
