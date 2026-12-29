@@ -48,6 +48,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.ComponentIteratorFlag;
 import net.kyori.adventure.text.ComponentIteratorType;
 import net.kyori.adventure.text.TranslatableComponent;
+import net.kyori.adventure.text.TranslationArgument;
 import net.luckperms.api.actionlog.Action;
 import net.luckperms.api.context.ContextSet;
 import net.luckperms.api.model.data.DataType;
@@ -159,7 +160,7 @@ public class MessageTest {
 
         assertTrue(translationKeys.contains(key), "unknown translation key: " + key);
 
-        List<Component> args = component.args();
+        List<TranslationArgument> args = component.arguments();
         MessageFormat fmt = registry.translate(key, Locale.ENGLISH);
         assertNotNull(fmt);
         assertEquals(fmt.getFormats().length, args.size(), "number of formats in translation for " + key + " does not match number of arguments");
