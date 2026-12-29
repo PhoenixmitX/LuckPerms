@@ -28,6 +28,7 @@ package me.lucko.luckperms.library;
 import com.google.common.collect.ImmutableSet;
 import me.lucko.luckperms.common.config.ConfigKeys;
 import me.lucko.luckperms.common.plugin.LuckPermsPlugin;
+import me.lucko.luckperms.common.sender.Sender;
 import me.lucko.luckperms.common.storage.Storage;
 import me.lucko.luckperms.common.storage.StorageFactory;
 import me.lucko.luckperms.common.storage.StorageMetadata;
@@ -40,6 +41,7 @@ import me.lucko.luckperms.common.storage.implementation.sql.connection.hikari.Ma
 import me.lucko.luckperms.common.storage.implementation.sql.connection.hikari.MySqlConnectionFactory;
 import me.lucko.luckperms.common.storage.implementation.sql.connection.hikari.PostgresConnectionFactory;
 import me.lucko.luckperms.common.storage.misc.StorageCredentials;
+import org.jspecify.annotations.Nullable;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -47,15 +49,16 @@ import java.sql.SQLException;
 import java.util.Set;
 
 /**
- * A {@link StorageFactory} which uses a {@link DataSource} provided by the application.
+ * A {@link StorageFactory} which fails if the storage is not usable, and is able to use a {@link DataSource} provided by
+ * the application.
  */
 public class LibraryStorageFactory extends StorageFactory {
     private static final StorageCredentials NO_CREDENTIALS = new StorageCredentials(null, null, null, null);
 
     private final LuckPermsPlugin plugin;
-    private final DataSource dataSource;
+    private final @Nullable DataSource dataSource;
 
-    public LibraryStorageFactory(LuckPermsPlugin plugin, DataSource dataSource) {
+    public LibraryStorageFactory(LuckPermsPlugin plugin, @Nullable DataSource dataSource) {
         super(plugin);
         this.plugin = plugin;
         this.dataSource = dataSource;
@@ -63,12 +66,27 @@ public class LibraryStorageFactory extends StorageFactory {
 
     @Override
     public Set<StorageType> getRequiredTypes() {
-        return ImmutableSet.of(); // the application already has everything needed by its data source
+        if (this.dataSource != null) {
+            return ImmutableSet.of(); // the application already has everything needed by its data source
+        }
+        return super.getRequiredTypes();
     }
 
     @Override
     public Storage getInstance() {
-        ConnectionFactory connectionFactory = createConnectionFactory(this.dataSource);
+        Storage storage = this.dataSource != null ? createStorage(this.dataSource) : super.getInstance();
+        try {
+            // errors are only logged when the storage is initialised, so check if it can be used
+            storage.getPlayerName(Sender.CONSOLE_UUID).join();
+        } catch (RuntimeException e) {
+            storage.shutdown();
+            throw e;
+        }
+        return storage;
+    }
+
+    private Storage createStorage(DataSource dataSource) {
+        ConnectionFactory connectionFactory = createConnectionFactory(dataSource);
         this.plugin.getLogger().info("Loading storage provider... [" + connectionFactory.getImplementationName() + ", using the data source of the application]");
 
         Storage storage = new Storage(this.plugin, new SqlStorage(this.plugin, connectionFactory, this.plugin.getConfiguration().get(ConfigKeys.SQL_TABLE_PREFIX)));

@@ -25,12 +25,23 @@
 
 package me.lucko.luckperms.library;
 
-import me.lucko.luckperms.common.context.manager.SimpleContextManager;
+import com.github.benmanes.caffeine.cache.LoadingCache;
+import me.lucko.luckperms.common.context.manager.ContextManagerBase;
+import me.lucko.luckperms.common.util.CaffeineFactory;
+import net.luckperms.api.query.QueryOptions;
 
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
-public class LibraryContextManager<P> extends SimpleContextManager<P, P> {
+public class LibraryContextManager<P> extends ContextManagerBase<P, P> {
     private final PlayerPlatform<P> platform;
+
+    // weak keys are compared by identity. a user can have multiple sessions with different contexts, but the application
+    // might consider their players to be equal
+    private final LoadingCache<P, QueryOptions> contextsCache = CaffeineFactory.newBuilder()
+            .weakKeys()
+            .expireAfterWrite(50, TimeUnit.MILLISECONDS)
+            .build(this::calculate);
 
     public LibraryContextManager(LPLibraryPlugin<P> plugin, PlayerPlatform<P> platform) {
         super(plugin, platform.getPlayerClass(), platform.getPlayerClass());
@@ -40,5 +51,15 @@ public class LibraryContextManager<P> extends SimpleContextManager<P, P> {
     @Override
     public UUID getUniqueId(P player) {
         return this.platform.getUniqueId(player);
+    }
+
+    @Override
+    public QueryOptions getQueryOptions(P player) {
+        return this.contextsCache.get(player);
+    }
+
+    @Override
+    public void invalidateCache(P player) {
+        this.contextsCache.invalidate(player);
     }
 }

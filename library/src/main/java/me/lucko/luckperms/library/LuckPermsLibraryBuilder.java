@@ -25,6 +25,7 @@
 
 package me.lucko.luckperms.library;
 
+import com.google.common.base.Throwables;
 import com.google.common.collect.ImmutableMap;
 import me.lucko.luckperms.common.config.ConfigKeys;
 import me.lucko.luckperms.common.config.generic.key.ConfigKey;
@@ -221,11 +222,12 @@ public final class LuckPermsLibraryBuilder {
                 bootstrap.getPlugin().validateStorageSettings();
                 bootstrap.onEnable();
 
-                // storage errors are only logged by the plugin, so check that it is actually usable
+                // errors are only logged by the plugin
                 bootstrap.getPlugin().getStorage().loadAllGroups().join();
             } catch (IOException | RuntimeException | LinkageError e) {
                 bootstrap.abort();
-                throw new IllegalStateException("Unable to start LuckPerms: " + e.getMessage(), e);
+                Throwable cause = Throwables.getRootCause(e);
+                throw new IllegalStateException("Unable to start LuckPerms: " + (cause == e ? e.getMessage() : cause), e);
             }
             return bootstrap;
         }

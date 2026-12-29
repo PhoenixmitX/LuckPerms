@@ -29,9 +29,11 @@ import me.lucko.luckperms.common.dependencies.Dependency;
 import me.lucko.luckperms.common.dependencies.DependencyManager;
 import me.lucko.luckperms.common.dependencies.DependencyManagerImpl;
 import me.lucko.luckperms.common.dependencies.DependencyRepository;
+import me.lucko.luckperms.common.storage.StorageFactory;
 import me.lucko.luckperms.library.LPLibraryPlugin;
 import me.lucko.luckperms.library.LibrarySender;
 import me.lucko.luckperms.standalone.app.LuckPermsApplication;
+import me.lucko.luckperms.standalone.app.integration.StandaloneSender;
 import me.lucko.luckperms.standalone.app.integration.StandaloneUser;
 import net.luckperms.api.LuckPerms;
 
@@ -40,7 +42,7 @@ import java.util.Set;
 /**
  * LuckPerms implementation for the standalone app.
  */
-public class LPStandalonePlugin extends LPLibraryPlugin<Void> {
+public class LPStandalonePlugin extends LPLibraryPlugin<StandaloneSender> {
     private final LPStandaloneBootstrap bootstrap;
 
     public LPStandalonePlugin(LPStandaloneBootstrap bootstrap) {
@@ -60,6 +62,11 @@ public class LPStandalonePlugin extends LPLibraryPlugin<Void> {
     @Override
     protected DependencyManager createDependencyManager() {
         return new DependencyManagerImpl(this, DependencyRepository.REMOTE_MAVEN_REPOSITORIES);
+    }
+
+    @Override
+    protected StorageFactory createStorageFactory() {
+        return new StorageFactory(this);
     }
 
     @Override

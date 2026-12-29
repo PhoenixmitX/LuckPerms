@@ -27,6 +27,7 @@ package me.lucko.luckperms.library;
 
 import com.google.common.base.Throwables;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.Iterables;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import me.lucko.luckperms.common.config.ConfigKeys;
@@ -35,6 +36,7 @@ import me.lucko.luckperms.common.storage.StorageType;
 import me.lucko.luckperms.common.storage.misc.StorageCredentials;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import net.kyori.adventure.translation.GlobalTranslator;
 import net.luckperms.api.LuckPermsProvider;
 import net.luckperms.api.context.ContextCalculator;
 import net.luckperms.api.node.Node;
@@ -44,6 +46,7 @@ import net.luckperms.api.node.types.PrefixNode;
 import net.luckperms.api.platform.Platform;
 import net.luckperms.api.util.Tristate;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.charset.StandardCharsets;
@@ -53,6 +56,8 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -64,6 +69,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class LuckPermsLibraryTest {
@@ -415,22 +421,151 @@ public class LuckPermsLibraryTest {
                 .setting(ConfigKeys.STORAGE_METHOD, StorageType.MARIADB)
                 .setting(ConfigKeys.DATABASE_VALUES, new StorageCredentials("127.0.0.1:1", "luckperms", "luckperms", "luckperms", 10, 10, 1800000, 0, 250, ImmutableMap.of()))
                 .start());
-        assertTrue(Throwables.getStackTraceAsString(e).contains("Connection refused"), Throwables.getStackTraceAsString(e));
+        assertTrue(e.getMessage().contains("Connection refused"), Throwables.getStackTraceAsString(e));
 
         // the application can still use the same database driver
         assertDoesNotThrow(() -> DriverManager.getDriver("jdbc:mariadb://localhost/test"));
 
         // missing driver
         e = assertThrows(IllegalStateException.class, () -> builder(dir)
-                .setting(ConfigKeys.STORAGE_METHOD, StorageType.POSTGRESQL)
-                .setting(ConfigKeys.DATABASE_VALUES, new StorageCredentials("127.0.0.1:1", "luckperms", "luckperms", "luckperms"))
+                .setting(ConfigKeys.STORAGE_METHOD, StorageType.SQLITE)
+                .setting(ConfigKeys.REDIS_ENABLED, true)
                 .start());
-        assertTrue(e.getMessage().contains("org.postgresql:postgresql:"), e.getMessage());
-        assertFalse(e.getMessage().contains("HikariCP"), e.getMessage());
+        assertTrue(e.getMessage().contains("org.xerial:sqlite-jdbc:"), e.getMessage());
+        assertTrue(e.getMessage().contains("redis.clients:jedis:"), e.getMessage());
 
         // nothing is left behind
         assertThrows(IllegalStateException.class, LuckPermsProvider::get);
+        assertFalse(isTranslatorRegistered());
         assertDoesNotThrow(() -> builder(dir).start().close());
         assertFalse(Thread.getAllStackTraces().keySet().stream().anyMatch(thread -> thread.getName().startsWith("luckperms-")));
+    }
+
+    private static boolean isTranslatorRegistered() {
+        return Iterables.any(GlobalTranslator.translator().sources(), translator -> translator.name().asString().equals("luckperms:main"));
+    }
+
+    @Test
+    public void testNothingIsLeftBehindAfterClose(@TempDir Path dir) throws Exception {
+        for (int i = 0; i < 3; i++) {
+            try (LuckPermsLibrary luckPerms = builder(dir).start()) {
+                luckPerms.executeConsoleCommand("info", message -> {}).join();
+                assertTrue(isTranslatorRegistered());
+            }
+            assertFalse(isTranslatorRegistered());
+        }
+
+        for (Thread thread : Thread.getAllStackTraces().keySet()) {
+            if (thread.getName().startsWith("luckperms-")) {
+                thread.join(5000);
+                assertFalse(thread.isAlive(), thread.getName());
+            }
+        }
+    }
+
+    @Test
+    public void testUseAfterClose(@TempDir Path dir) {
+        PlayerLuckPermsLibrary<TestPlayer> luckPerms = builder(dir).start(new TestPlatform());
+        TestPlayer player = new TestPlayer(UNIQUE_ID, "Test", "a");
+        luckPerms.openPlayerSession(player).join();
+        luckPerms.close();
+
+        List<Executable> calls = List.of(
+                luckPerms::getApi,
+                () -> luckPerms.loadUser(UNIQUE_ID),
+                () -> luckPerms.modifyUser(UNIQUE_ID, user -> {}),
+                () -> luckPerms.openSession(UNIQUE_ID),
+                () -> luckPerms.openSession(UNIQUE_ID, "Test"),
+                () -> luckPerms.openPlayerSession(player),
+                () -> luckPerms.getUser(player),
+                luckPerms::getPlayerAdapter,
+                () -> luckPerms.registerContextCalculator((target, consumer) -> {}),
+                () -> luckPerms.executeConsoleCommand("info", message -> {}),
+                () -> luckPerms.executePlayerCommand(player, "info"),
+                () -> luckPerms.tabCompletePlayerCommand(player, "")
+        );
+        for (Executable call : calls) {
+            assertEquals("LuckPerms is not running", assertThrows(IllegalStateException.class, call).getMessage());
+        }
+    }
+
+    @Test
+    public void testConcurrentClose(@TempDir Path dir) {
+        LuckPermsLibrary luckPerms = builder(dir).start();
+        List<CompletableFuture<Void>> futures = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            futures.add(CompletableFuture.runAsync(() -> {
+                luckPerms.close();
+                // the api is unregistered near the end
+                assertThrows(IllegalStateException.class, LuckPermsProvider::get);
+            }));
+        }
+        CompletableFuture.allOf(futures.toArray(new CompletableFuture<?>[0])).join();
+    }
+
+    @Test
+    public void testCloseWhileLoading(@TempDir Path dir) {
+        for (int i = 0; i < 5; i++) {
+            List<CompletableFuture<UserSession>> futures = new ArrayList<>();
+            try (LuckPermsLibrary luckPerms = builder(dir).start()) {
+                for (int j = 0; j < 100; j++) {
+                    futures.add(luckPerms.openSession(UUID.randomUUID()));
+                }
+            }
+
+            // it doesn't matter if they were loaded or not, but nothing should wait forever
+            for (CompletableFuture<UserSession> future : futures) {
+                assertTimeoutPreemptively(Duration.ofSeconds(5), () -> future.handle((session, e) -> null).join());
+            }
+        }
+    }
+
+    @Test
+    public void testUsernames(@TempDir Path dir) {
+        try (LuckPermsLibrary luckPerms = builder(dir).start()) {
+            assertThrows(IllegalArgumentException.class, () -> luckPerms.openSession(UNIQUE_ID, ""));
+            assertThrows(IllegalArgumentException.class, () -> luckPerms.openSession(UNIQUE_ID, "a".repeat(17)));
+            assertFalse(isOnline(luckPerms));
+
+            luckPerms.openSession(UNIQUE_ID, "a".repeat(16)).join().close();
+            luckPerms.openSession(UNIQUE_ID, ".Bedrock Name").join().close();
+        }
+    }
+
+    /** A player type where multiple connections of the same user are equal */
+    private static final class EqualPlayer {
+        private final UUID uniqueId;
+        private final String world;
+
+        private EqualPlayer(UUID uniqueId, String world) {
+            this.uniqueId = uniqueId;
+            this.world = world;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof EqualPlayer && ((EqualPlayer) o).uniqueId.equals(this.uniqueId);
+        }
+
+        @Override
+        public int hashCode() {
+            return this.uniqueId.hashCode();
+        }
+    }
+
+    @Test
+    public void testContextsOfEqualPlayers(@TempDir Path dir) {
+        PlayerPlatform<EqualPlayer> platform = PlayerPlatform.of(EqualPlayer.class, player -> player.uniqueId, player -> "Test");
+        try (PlayerLuckPermsLibrary<EqualPlayer> luckPerms = builder(dir).start(platform)) {
+            luckPerms.registerContextCalculator(ContextCalculator.forSingleContext("world", (EqualPlayer player) -> player.world));
+            addNodes(luckPerms, Node.builder("test.world").withContext("world", "a").build());
+
+            UserSession session1 = luckPerms.openPlayerSession(new EqualPlayer(UNIQUE_ID, "a")).join();
+            UserSession session2 = luckPerms.openPlayerSession(new EqualPlayer(UNIQUE_ID, "b")).join();
+            for (int i = 0; i < 100; i++) {
+                assertTrue(session1.hasPermission("test.world"));
+                assertFalse(session2.hasPermission("test.world"));
+            }
+        }
     }
 }

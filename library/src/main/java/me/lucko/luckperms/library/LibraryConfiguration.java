@@ -25,7 +25,6 @@
 
 package me.lucko.luckperms.library;
 
-import com.google.common.collect.ImmutableMap;
 import me.lucko.luckperms.common.config.LuckPermsConfiguration;
 import me.lucko.luckperms.common.config.generic.adapter.ConfigurationAdapter;
 import me.lucko.luckperms.common.config.generic.adapter.EnvironmentVariableConfigAdapter;
@@ -36,6 +35,8 @@ import me.lucko.luckperms.common.config.generic.adapter.SystemPropertyConfigAdap
 import me.lucko.luckperms.common.config.generic.key.ConfigKey;
 import me.lucko.luckperms.common.plugin.LuckPermsPlugin;
 import org.jspecify.annotations.Nullable;
+
+import java.util.Map;
 
 /**
  * A {@link LuckPermsConfiguration} which uses the typed settings provided by the application.
@@ -49,8 +50,8 @@ public class LibraryConfiguration extends LuckPermsConfiguration {
     // called by the super constructor, so this class can't have any fields
     @Override
     protected <T> T resolve(ConfigKey<T> key, ConfigurationAdapter adapter) {
-        ImmutableMap<ConfigKey<?>, Object> settings = ((LPLibraryPlugin<?>) getPlugin()).getBootstrap().getTypedSettings();
-        if (!settings.containsKey(key)) {
+        Map<ConfigKey<?>, Object> values = ((LPLibraryPlugin<?>) getPlugin()).getTypedSettings().getValues();
+        if (!values.containsKey(key)) {
             return super.resolve(key, adapter);
         }
 
@@ -62,7 +63,7 @@ public class LibraryConfiguration extends LuckPermsConfiguration {
         }
 
         @SuppressWarnings("unchecked") // checked by the signature of LuckPermsLibraryBuilder#setting
-        T value = (T) settings.get(key);
+        T value = (T) values.get(key);
         return value;
     }
 

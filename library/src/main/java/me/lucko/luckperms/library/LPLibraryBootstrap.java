@@ -197,6 +197,12 @@ public class LPLibraryBootstrap<P> implements LuckPermsBootstrap {
         }
         this.plugin.getFileWatcher().ifPresent(FileWatcher::close);
         this.schedulerAdapter.shutdownExecutor();
+        if (this.plugin.getCommandManager() != null) {
+            this.plugin.getCommandManager().close();
+        }
+        if (this.plugin.getTranslationManager() != null) {
+            this.plugin.getTranslationManager().close();
+        }
         if (this.plugin.getHttpClient() != null) {
             // open connections would prevent the application from exiting
             this.plugin.getHttpClient().dispatcher().executorService().shutdown();

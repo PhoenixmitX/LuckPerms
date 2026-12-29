@@ -3,7 +3,11 @@ plugins {
 }
 
 test {
-    useJUnitPlatform()
+    useJUnitPlatform {
+        if (!project.hasProperty('dockerTests')) {
+            excludeTags 'docker'
+        }
+    }
 }
 
 dependencies {
@@ -14,7 +18,11 @@ dependencies {
     testImplementation 'org.junit.jupiter:junit-jupiter:5.13.0'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 
+    testImplementation 'org.testcontainers:testcontainers-junit-jupiter:2.0.2'
+
     testImplementation 'com.h2database:h2:2.1.214'
     testImplementation 'com.zaxxer:HikariCP:6.3.0'
     testImplementation 'org.mariadb.jdbc:mariadb-java-client:3.5.2'
+    testImplementation 'com.mysql:mysql-connector-j:9.3.0'
+    testImplementation 'org.postgresql:postgresql:42.7.6'
 }

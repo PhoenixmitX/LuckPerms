@@ -27,6 +27,7 @@ package me.lucko.luckperms.library;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
+import me.lucko.luckperms.common.storage.misc.DataConstraints;
 import me.lucko.luckperms.common.util.ImmutableCollectors;
 import net.luckperms.api.model.user.User;
 import net.luckperms.api.query.QueryOptions;
@@ -64,13 +65,19 @@ final class UserSessionManager<P> {
 
     CompletableFuture<UserSession> openSession(UUID uniqueId, @Nullable String username, @Nullable P player) {
         Objects.requireNonNull(uniqueId, "uniqueId");
-        if (this.closed) {
-            throw new IllegalStateException("LuckPerms is not running");
+        if (username != null && !DataConstraints.PLAYER_USERNAME_TEST_LENIENT.test(username)) {
+            throw new IllegalArgumentException("Invalid username, it needs to have between 1 and " + DataConstraints.MAX_PLAYER_USERNAME_LENGTH + " characters: '" + username + "'");
         }
 
         // add the entry before loading the data, so it can't be unloaded in the meantime
         Entry<P> entry = new Entry<>(username, player);
         this.sessions.merge(uniqueId, ImmutableList.of(entry), (a, b) -> ImmutableList.<Entry<P>>builder().addAll(a).addAll(b).build());
+
+        // checked after adding it, because close() could be called at the same time
+        if (this.closed) {
+            this.sessions.remove(uniqueId);
+            throw new IllegalStateException("LuckPerms is not running");
+        }
 
         CompletableFuture<UserSession> future = CompletableFuture.supplyAsync(() -> {
             try {

@@ -35,7 +35,6 @@ import net.luckperms.api.model.user.UserManager;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
@@ -61,14 +60,14 @@ import java.util.function.Consumer;
  *
  * <p>Only one instance can be running at a time.</p>
  *
- * <p>LuckPerms does not download any dependencies when it is used as a library, only translations. The optional ones, for example the
- * database driver and HikariCP, need to be added to the application. If one is missing, then the exception thrown on
- * start contains its name. An application which already has a connection pool can use it for LuckPerms too, see
+ * <p>LuckPerms does not download any dependencies when it is used as a library, only translations. The optional ones, for
+ * example the database driver and HikariCP, need to be added to the application. If one is missing, then the exception
+ * thrown on start contains its name. An application which already has a connection pool can use it for LuckPerms too, see
  * {@link LuckPermsLibraryBuilder#dataSource(javax.sql.DataSource)}.</p>
  */
 public class LuckPermsLibrary implements AutoCloseable {
     private final LPLibraryBootstrap<?> bootstrap;
-    private final AtomicBoolean closed = new AtomicBoolean(false);
+    private volatile boolean closed = false;
 
     LuckPermsLibrary(LPLibraryBootstrap<?> bootstrap) {
         this.bootstrap = bootstrap;
@@ -87,12 +86,19 @@ public class LuckPermsLibrary implements AutoCloseable {
         return this.bootstrap;
     }
 
+    void ensureRunning() {
+        if (this.closed) {
+            throw new IllegalStateException("LuckPerms is not running");
+        }
+    }
+
     /**
      * Gets the LuckPerms API.
      *
      * @return the api
      */
     public LuckPerms getApi() {
+        ensureRunning();
         return this.bootstrap.getPlugin().getApiProvider();
     }
 
@@ -141,6 +147,7 @@ public class LuckPermsLibrary implements AutoCloseable {
      * @return the session, once the data is loaded
      */
     public CompletableFuture<UserSession> openSession(UUID uniqueId) {
+        ensureRunning();
         return this.bootstrap.getSessionManager().openSession(uniqueId, null, null);
     }
 
@@ -155,6 +162,7 @@ public class LuckPermsLibrary implements AutoCloseable {
      * @see #openSession(UUID)
      */
     public CompletableFuture<UserSession> openSession(UUID uniqueId, String username) {
+        ensureRunning();
         return this.bootstrap.getSessionManager().openSession(uniqueId, username, null);
     }
 
@@ -166,6 +174,7 @@ public class LuckPermsLibrary implements AutoCloseable {
      * @return a future which completes when the command has been executed
      */
     public CompletableFuture<Void> executeCommand(LibrarySender sender, String command) {
+        ensureRunning();
         LPLibraryPlugin<?> plugin = this.bootstrap.getPlugin();
         CommandManager commandManager = plugin.getCommandManager();
         return commandManager.executeCommand(plugin.getSenderFactory().wrap(sender), this.bootstrap.getCommandLabel(), ArgumentTokenizer.EXECUTE.tokenizeInput(command));
@@ -190,6 +199,7 @@ public class LuckPermsLibrary implements AutoCloseable {
      * @return the suggestions
      */
     public List<String> tabCompleteCommand(LibrarySender sender, String command) {
+        ensureRunning();
         LPLibraryPlugin<?> plugin = this.bootstrap.getPlugin();
         CommandManager commandManager = plugin.getCommandManager();
         return commandManager.tabCompleteCommand(plugin.getSenderFactory().wrap(sender), ArgumentTokenizer.TAB_COMPLETE.tokenizeInput(command));
@@ -199,8 +209,9 @@ public class LuckPermsLibrary implements AutoCloseable {
      * Stops LuckPerms. All open sessions are closed.
      */
     @Override
-    public void close() {
-        if (this.closed.compareAndSet(false, true)) {
+    public synchronized void close() {
+        if (!this.closed) {
+            this.closed = true;
             this.bootstrap.onDisable();
         }
     }

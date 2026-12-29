@@ -49,7 +49,6 @@ import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import net.luckperms.api.LuckPerms;
 import net.luckperms.api.query.QueryOptions;
 
-import javax.sql.DataSource;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -68,8 +67,18 @@ import java.util.stream.Stream;
  */
 public class LPLibraryPlugin<P> extends AbstractLuckPermsPlugin {
 
+    /** The options where the value in the default configuration file is not the same as the default value of the key */
+    private static final ImmutableMap<String, String> DEFAULT_SETTINGS = ImmutableMap.of(
+            "primary-group-calculation", "parents-by-weight",
+            "prevent-primary-group-removal", "false",
+            "meta-formatting.prefix.duplicates", "first-only",
+            "meta-formatting.suffix.duplicates", "first-only",
+            "broadcast-received-log-entries", "true"
+    );
+
     private final LPLibraryBootstrap<P> bootstrap;
 
+    private LibraryTypedSettings typedSettings;
     private ConfigurationAdapter configurationAdapter;
     private LibrarySenderFactory senderFactory;
     private LibraryConnectionListener connectionListener;
@@ -95,8 +104,7 @@ public class LPLibraryPlugin<P> extends AbstractLuckPermsPlugin {
 
     @Override
     protected StorageFactory createStorageFactory() {
-        DataSource dataSource = this.bootstrap.getDataSource();
-        return dataSource != null ? new LibraryStorageFactory(this, dataSource) : super.createStorageFactory();
+        return new LibraryStorageFactory(this, this.bootstrap.getDataSource());
     }
 
     @Override
@@ -106,10 +114,15 @@ public class LPLibraryPlugin<P> extends AbstractLuckPermsPlugin {
 
     @Override
     protected ConfigurationAdapter provideConfigurationAdapter() {
+        this.typedSettings = new LibraryTypedSettings(this, this.bootstrap.getTypedSettings());
+
         List<ConfigurationAdapter> adapters = new ArrayList<>();
+        adapters.add(this.typedSettings.getOptions());
         adapters.add(new LibrarySettingsConfigAdapter(this, this.bootstrap.getSettings()));
         if (this.bootstrap.isUseConfigFile()) {
             adapters.add(new LibraryConfigAdapter(this, resolveConfig("config.yml")));
+        } else {
+            adapters.add(new LibrarySettingsConfigAdapter(this, DEFAULT_SETTINGS));
         }
         return new MultiConfigurationAdapter(this, adapters);
     }
@@ -118,6 +131,10 @@ public class LPLibraryPlugin<P> extends AbstractLuckPermsPlugin {
     protected LuckPermsConfiguration createConfiguration(ConfigurationAdapter adapter) {
         this.configurationAdapter = adapter;
         return new LibraryConfiguration(this, adapter);
+    }
+
+    LibraryTypedSettings getTypedSettings() {
+        return this.typedSettings;
     }
 
     /**

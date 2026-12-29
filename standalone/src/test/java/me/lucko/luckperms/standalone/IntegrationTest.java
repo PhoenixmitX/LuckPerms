@@ -29,6 +29,7 @@ import me.lucko.luckperms.common.config.ConfigKeys;
 import me.lucko.luckperms.common.model.Group;
 import me.lucko.luckperms.common.node.types.Permission;
 import me.lucko.luckperms.standalone.app.integration.CommandExecutor;
+import me.lucko.luckperms.standalone.app.integration.StandaloneSender;
 import me.lucko.luckperms.standalone.utils.TestPluginProvider;
 import net.luckperms.api.LuckPerms;
 import net.luckperms.api.model.PermissionHolder;
@@ -127,6 +128,11 @@ public class IntegrationTest {
             assertEquals(count, countTestNodes(api.getUserManager().loadUser(uniqueId).join()));
             assertEquals(count, countTestNodes(api.getGroupManager().loadGroup("test").join().orElseThrow()));
         });
+    }
+
+    @Test
+    public void testPlayerAdapter(@TempDir Path tempDir) {
+        TestPluginProvider.use(tempDir, (app, bootstrap, plugin) -> assertNotNull(app.getApi().getPlayerAdapter(StandaloneSender.class)));
     }
 
     private static long countTestNodes(PermissionHolder holder) {

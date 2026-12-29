@@ -32,7 +32,9 @@ import me.lucko.luckperms.common.plugin.classpath.JarInJarClassPathAppender;
 import me.lucko.luckperms.common.plugin.logging.Log4jPluginLogger;
 import me.lucko.luckperms.library.LPLibraryBootstrap;
 import me.lucko.luckperms.library.LuckPermsLibrary;
+import me.lucko.luckperms.library.PlayerPlatform;
 import me.lucko.luckperms.standalone.app.LuckPermsApplication;
+import me.lucko.luckperms.standalone.app.integration.StandaloneSender;
 import net.luckperms.api.platform.Platform;
 
 import java.nio.file.Paths;
@@ -40,7 +42,7 @@ import java.nio.file.Paths;
 /**
  * Bootstrap plugin for LuckPerms running as a standalone app.
  */
-public class LPStandaloneBootstrap extends LPLibraryBootstrap<Void> implements LoaderBootstrap, BootstrappedWithLoader {
+public class LPStandaloneBootstrap extends LPLibraryBootstrap<StandaloneSender> implements LoaderBootstrap, BootstrappedWithLoader {
     private final LuckPermsApplication loader;
     private final ClassPathAppender classPathAppender;
 
@@ -54,7 +56,7 @@ public class LPStandaloneBootstrap extends LPLibraryBootstrap<Void> implements L
                 .dataDirectory(Paths.get("data"))
                 .logger(new Log4jPluginLogger(LuckPermsApplication.LOGGER))
                 .application("standalone", "n/a")
-                .useConfigFile(true), NO_PLAYERS);
+                .useConfigFile(true), PlayerPlatform.of(StandaloneSender.class, StandaloneSender::getUniqueId, StandaloneSender::getName));
         this.loader = loader;
         this.classPathAppender = classPathAppender;
     }

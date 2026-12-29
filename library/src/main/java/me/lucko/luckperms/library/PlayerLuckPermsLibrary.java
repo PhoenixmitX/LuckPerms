@@ -76,6 +76,7 @@ public final class PlayerLuckPermsLibrary<P> extends LuckPermsLibrary {
      * @return the session, once the data is loaded
      */
     public CompletableFuture<UserSession> openPlayerSession(P player) {
+        ensureRunning();
         PlayerPlatform<P> platform = this.bootstrap.getPlatform();
         return this.bootstrap.getSessionManager().openSession(platform.getUniqueId(player), platform.getUsername(player), player);
     }
