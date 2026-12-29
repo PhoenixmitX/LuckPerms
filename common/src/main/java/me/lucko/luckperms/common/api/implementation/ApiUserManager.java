@@ -34,6 +34,7 @@ import me.lucko.luckperms.common.node.matcher.StandardNodeMatchers;
 import me.lucko.luckperms.common.plugin.LuckPermsPlugin;
 import me.lucko.luckperms.common.storage.misc.NodeEntry;
 import me.lucko.luckperms.common.util.ImmutableCollectors;
+import me.lucko.luckperms.common.util.KeyedTaskQueue;
 import net.luckperms.api.model.PlayerSaveResult;
 import net.luckperms.api.node.HeldNode;
 import net.luckperms.api.node.Node;
@@ -51,6 +52,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
 public class ApiUserManager extends ApiAbstractManager<User, net.luckperms.api.model.user.User, UserManager<?>> implements net.luckperms.api.model.user.UserManager {
+    private final KeyedTaskQueue<UUID> modifyQueue = new KeyedTaskQueue<>();
+
     public ApiUserManager(LuckPermsPlugin plugin, UserManager<?> handle) {
         super(plugin, handle);
     }
@@ -117,15 +120,17 @@ public class ApiUserManager extends ApiAbstractManager<User, net.luckperms.api.m
         Objects.requireNonNull(uniqueId, "uniqueId");
         Objects.requireNonNull(action, "action");
 
-        return this.plugin.getStorage().loadUser(uniqueId, null)
-                .thenApplyAsync(user -> {
-                    action.accept(user.getApiProxy());
-                    return user;
-                }, this.plugin.getBootstrap().getScheduler().async())
-                .thenCompose(user -> {
-                    this.plugin.getUserManager().giveDefaultIfNeeded(user);
-                    return this.plugin.getStorage().saveUser(user);
-                });
+        // the data is loaded, modified and then saved, so changes would be lost if this happened concurrently
+        return this.modifyQueue.submit(uniqueId, () ->
+                this.plugin.getStorage().loadUser(uniqueId, null)
+                        .thenApplyAsync(user -> {
+                            action.accept(user.getApiProxy());
+                            return user;
+                        }, this.plugin.getBootstrap().getScheduler().async())
+                        .thenCompose(user -> {
+                            this.plugin.getUserManager().giveDefaultIfNeeded(user);
+                            return this.plugin.getStorage().saveUser(user);
+                        }));
     }
 
     @Override

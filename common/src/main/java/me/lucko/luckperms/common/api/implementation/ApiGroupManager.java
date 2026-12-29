@@ -34,6 +34,7 @@ import me.lucko.luckperms.common.node.matcher.StandardNodeMatchers;
 import me.lucko.luckperms.common.plugin.LuckPermsPlugin;
 import me.lucko.luckperms.common.storage.misc.NodeEntry;
 import me.lucko.luckperms.common.util.ImmutableCollectors;
+import me.lucko.luckperms.common.util.KeyedTaskQueue;
 import net.luckperms.api.event.cause.CreationCause;
 import net.luckperms.api.event.cause.DeletionCause;
 import net.luckperms.api.node.HeldNode;
@@ -43,6 +44,7 @@ import org.jspecify.annotations.NonNull;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -51,6 +53,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
 public class ApiGroupManager extends ApiAbstractManager<Group, net.luckperms.api.model.group.Group, GroupManager<?>> implements net.luckperms.api.model.group.GroupManager {
+    private final KeyedTaskQueue<String> modifyQueue = new KeyedTaskQueue<>();
+
     public ApiGroupManager(LuckPermsPlugin plugin, GroupManager<?> handle) {
         super(plugin, handle);
     }
@@ -94,12 +98,14 @@ public class ApiGroupManager extends ApiAbstractManager<Group, net.luckperms.api
         Objects.requireNonNull(name, "name");
         Objects.requireNonNull(action, "action");
 
-        return this.plugin.getStorage().createAndLoadGroup(name, CreationCause.API)
-                .thenApplyAsync(group -> {
-                    action.accept(group.getApiProxy());
-                    return group;
-                }, this.plugin.getBootstrap().getScheduler().async())
-                .thenCompose(group -> this.plugin.getStorage().saveGroup(group));
+        // the data is loaded, modified and then saved, so changes would be lost if this happened concurrently
+        return this.modifyQueue.submit(name.toLowerCase(Locale.ROOT), () ->
+                this.plugin.getStorage().createAndLoadGroup(name, CreationCause.API)
+                        .thenApplyAsync(group -> {
+                            action.accept(group.getApiProxy());
+                            return group;
+                        }, this.plugin.getBootstrap().getScheduler().async())
+                        .thenCompose(group -> this.plugin.getStorage().saveGroup(group)));
     }
 
     @Override

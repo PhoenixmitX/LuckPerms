@@ -30,7 +30,10 @@ import me.lucko.luckperms.common.model.Group;
 import me.lucko.luckperms.common.node.types.Permission;
 import me.lucko.luckperms.standalone.app.integration.CommandExecutor;
 import me.lucko.luckperms.standalone.utils.TestPluginProvider;
+import net.luckperms.api.LuckPerms;
+import net.luckperms.api.model.PermissionHolder;
 import net.luckperms.api.model.data.DataType;
+import net.luckperms.api.node.Node;
 import net.luckperms.api.node.NodeEqualityPredicate;
 import net.luckperms.api.platform.Health;
 import org.junit.jupiter.api.Test;
@@ -39,6 +42,10 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -95,6 +102,35 @@ public class IntegrationTest {
             syncTime = plugin.getConfiguration().get(ConfigKeys.SYNC_TIME);
             assertEquals(-1, syncTime); // unchanged
         });
+    }
+
+    @Test
+    public void testConcurrentModifications(@TempDir Path tempDir) {
+        UUID uniqueId = UUID.randomUUID();
+        int count = 50;
+
+        TestPluginProvider.use(tempDir, (app, bootstrap, plugin) -> {
+            LuckPerms api = app.getApi();
+
+            List<CompletableFuture<Void>> futures = new ArrayList<>();
+            for (int i = 0; i < count; i++) {
+                Node node = Node.builder("test." + i).build();
+                futures.add(api.getUserManager().modifyUser(uniqueId, user -> user.data().add(node)));
+                futures.add(api.getGroupManager().modifyGroup("test", group -> group.data().add(node)));
+            }
+            CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
+        });
+
+        // check what was actually saved
+        TestPluginProvider.use(tempDir, (app, bootstrap, plugin) -> {
+            LuckPerms api = app.getApi();
+            assertEquals(count, countTestNodes(api.getUserManager().loadUser(uniqueId).join()));
+            assertEquals(count, countTestNodes(api.getGroupManager().loadGroup("test").join().orElseThrow()));
+        });
+    }
+
+    private static long countTestNodes(PermissionHolder holder) {
+        return holder.data().toCollection().stream().filter(node -> node.getKey().startsWith("test.")).count();
     }
 
 }
