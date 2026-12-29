@@ -23,6 +23,7 @@ include (
         'common:loader-utils',
         'common:minecraft',
         'common:placeholders',
+        'library',
         'bukkit',
         'bukkit:loader',
         'bukkit-legacy',

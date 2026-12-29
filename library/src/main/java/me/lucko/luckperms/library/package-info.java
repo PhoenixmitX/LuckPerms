@@ -23,18 +23,16 @@
  *  SOFTWARE.
  */
 
-package me.lucko.luckperms.standalone;
-
-import me.lucko.luckperms.common.messaging.InternalMessagingService;
-import me.lucko.luckperms.common.messaging.MessagingFactory;
-
-public class StandaloneMessagingFactory extends MessagingFactory<LPStandalonePlugin> {
-    public StandaloneMessagingFactory(LPStandalonePlugin plugin) {
-        super(plugin);
-    }
-
-    @Override
-    protected InternalMessagingService getServiceFor(String messagingType) {
-        return super.getServiceFor(messagingType);
-    }
-}
+/**
+ * Runs LuckPerms inside of any Java application.
+ *
+ * <p>See {@link me.lucko.luckperms.library.LuckPermsLibrary} to get started.</p>
+ *
+ * <p>In addition to this package and the LuckPerms API, applications are supposed to use the following classes:</p>
+ * <ul>
+ *     <li>{@link me.lucko.luckperms.common.plugin.logging.PluginLogger}, and the implementations in the same package</li>
+ *     <li>{@link me.lucko.luckperms.common.config.ConfigKeys}, and the types used by the values</li>
+ * </ul>
+ */
+@org.jspecify.annotations.NullMarked
+package me.lucko.luckperms.library;

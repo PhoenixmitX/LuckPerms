@@ -323,6 +323,7 @@ public enum Dependency {
             Relocation.of("toml4j", "com{}moandjiezana{}toml")
     );
 
+    private final String mavenCoordinates;
     private final String mavenRepoPath;
     private final String version;
     private final byte[] checksum;
@@ -335,6 +336,7 @@ public enum Dependency {
     }
 
     Dependency(String groupId, String artifactId, String version, String checksum, Relocation... relocations) {
+        this.mavenCoordinates = rewriteEscaping(groupId) + ":" + rewriteEscaping(artifactId) + ":" + version;
         this.mavenRepoPath = String.format(MAVEN_FORMAT,
                 rewriteEscaping(groupId).replace(".", "/"),
                 rewriteEscaping(artifactId),
@@ -358,6 +360,10 @@ public enum Dependency {
                 : "-" + classifier;
 
         return name + "-" + this.version + extra + ".jar";
+    }
+
+    public String getMavenCoordinates() {
+        return this.mavenCoordinates;
     }
 
     String getMavenRepoPath() {

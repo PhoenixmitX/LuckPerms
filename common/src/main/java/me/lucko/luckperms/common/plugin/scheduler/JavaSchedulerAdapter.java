@@ -53,11 +53,22 @@ public class JavaSchedulerAdapter implements SchedulerAdapter {
     private final ForkJoinPool worker;
 
     public JavaSchedulerAdapter(LuckPermsBootstrap bootstrap) {
+        this(bootstrap, false);
+    }
+
+    /**
+     * Creates a new scheduler.
+     *
+     * @param bootstrap the bootstrap
+     * @param daemon if the JVM is able to exit while the scheduler is running
+     */
+    public JavaSchedulerAdapter(LuckPermsBootstrap bootstrap, boolean daemon) {
         this.bootstrap = bootstrap;
 
         this.scheduler = new ScheduledThreadPoolExecutor(1, r -> {
             Thread thread = Executors.defaultThreadFactory().newThread(r);
             thread.setName("luckperms-scheduler");
+            thread.setDaemon(daemon);
             return thread;
         });
         this.scheduler.setRemoveOnCancelPolicy(true);
@@ -91,7 +102,7 @@ public class JavaSchedulerAdapter implements SchedulerAdapter {
                 reportRunningTasks(thread -> thread.getName().equals("luckperms-scheduler"));
             }
         } catch (InterruptedException e) {
-            e.printStackTrace();
+            this.bootstrap.getPluginLogger().warn("Interrupted whilst waiting for the LuckPerms scheduler to terminate", e);
         }
     }
 
@@ -104,7 +115,7 @@ public class JavaSchedulerAdapter implements SchedulerAdapter {
                 reportRunningTasks(thread -> thread.getName().startsWith("luckperms-worker-"));
             }
         } catch (InterruptedException e) {
-            e.printStackTrace();
+            this.bootstrap.getPluginLogger().warn("Interrupted whilst waiting for the LuckPerms worker thread pool to terminate", e);
         }
     }
 

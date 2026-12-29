@@ -25,22 +25,52 @@
 
 package me.lucko.luckperms.standalone;
 
-import me.lucko.luckperms.common.config.generic.adapter.ConfigurateConfigAdapter;
-import me.lucko.luckperms.common.config.generic.adapter.ConfigurationAdapter;
-import me.lucko.luckperms.common.plugin.LuckPermsPlugin;
-import ninja.leaping.configurate.ConfigurationNode;
-import ninja.leaping.configurate.loader.ConfigurationLoader;
-import ninja.leaping.configurate.yaml.YAMLConfigurationLoader;
+import me.lucko.luckperms.library.LibrarySender;
+import me.lucko.luckperms.standalone.app.integration.StandaloneSender;
+import net.kyori.adventure.text.Component;
+import net.luckperms.api.util.Tristate;
 
-import java.nio.file.Path;
+import java.util.Locale;
+import java.util.UUID;
 
-public class StandaloneConfigAdapter extends ConfigurateConfigAdapter implements ConfigurationAdapter {
-    public StandaloneConfigAdapter(LuckPermsPlugin plugin, Path path) {
-        super(plugin, path);
+/**
+ * Adapts a {@link StandaloneSender}, which is loaded by the classloader of the app, to a {@link LibrarySender}.
+ */
+public class StandaloneLibrarySender implements LibrarySender {
+    private final StandaloneSender sender;
+
+    public StandaloneLibrarySender(StandaloneSender sender) {
+        this.sender = sender;
     }
 
     @Override
-    protected ConfigurationLoader<? extends ConfigurationNode> createLoader(Path path) {
-        return YAMLConfigurationLoader.builder().setPath(path).build();
+    public UUID getUniqueId() {
+        return this.sender.getUniqueId();
     }
+
+    @Override
+    public String getName() {
+        return this.sender.getName();
+    }
+
+    @Override
+    public void sendMessage(Component message) {
+        this.sender.sendMessage(message);
+    }
+
+    @Override
+    public Tristate getPermissionValue(String permission) {
+        return this.sender.getPermissionValue(permission);
+    }
+
+    @Override
+    public boolean isConsole() {
+        return this.sender.isConsole();
+    }
+
+    @Override
+    public Locale getLocale() {
+        return this.sender.getLocale();
+    }
+
 }

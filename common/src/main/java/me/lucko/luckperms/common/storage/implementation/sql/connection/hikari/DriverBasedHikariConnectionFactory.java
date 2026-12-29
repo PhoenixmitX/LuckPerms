@@ -37,6 +37,9 @@ import java.util.Enumeration;
  * Extension of {@link HikariConnectionFactory} that uses the driver class name to configure Hikari.
  */
 public abstract class DriverBasedHikariConnectionFactory extends HikariConnectionFactory {
+    /** If the driver was already registered by something else, before it was used by us */
+    private boolean driverAlreadyRegistered = false;
+
     protected DriverBasedHikariConnectionFactory(StorageCredentials configuration) {
         super(configuration);
     }
@@ -47,6 +50,7 @@ public abstract class DriverBasedHikariConnectionFactory extends HikariConnectio
 
     @Override
     protected void configureDatabase(HikariConfig config, String address, int port, String databaseName, String username, String password) {
+        this.driverAlreadyRegistered = isDriverRegistered(driverClassName());
         config.setDriverClassName(driverClassName());
         config.setJdbcUrl(String.format("jdbc:%s://%s:%s/%s", driverJdbcIdentifier(), address, port, databaseName));
         config.setUsername(username);
@@ -60,7 +64,20 @@ public abstract class DriverBasedHikariConnectionFactory extends HikariConnectio
         // Calling Class.forName("<driver class name>") is enough to call the static initializer
         // which makes our driver available in DriverManager. We don't want that, so unregister it after
         // the pool has been setup.
-        deregisterDriver(driverClassName());
+        // If it was available before then it isn't only ours, so leave it alone.
+        if (!this.driverAlreadyRegistered) {
+            deregisterDriver(driverClassName());
+        }
+    }
+
+    private static boolean isDriverRegistered(String driverClassName) {
+        Enumeration<Driver> drivers = DriverManager.getDrivers();
+        while (drivers.hasMoreElements()) {
+            if (drivers.nextElement().getClass().getName().equals(driverClassName)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void deregisterDriver(String driverClassName) {

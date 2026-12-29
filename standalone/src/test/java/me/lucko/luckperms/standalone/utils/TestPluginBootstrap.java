@@ -25,13 +25,13 @@
 
 package me.lucko.luckperms.standalone.utils;
 
-import me.lucko.luckperms.common.dependencies.Dependency;
 import me.lucko.luckperms.common.dependencies.DependencyManager;
 import me.lucko.luckperms.common.plugin.classpath.ClassPathAppender;
 import me.lucko.luckperms.common.sender.Sender;
-import me.lucko.luckperms.common.storage.StorageType;
+import me.lucko.luckperms.library.LibraryDependencyManager;
 import me.lucko.luckperms.standalone.LPStandaloneBootstrap;
 import me.lucko.luckperms.standalone.LPStandalonePlugin;
+import me.lucko.luckperms.standalone.StandaloneLibrarySender;
 import me.lucko.luckperms.standalone.app.LuckPermsApplication;
 import me.lucko.luckperms.standalone.app.integration.StandaloneSender;
 import me.lucko.luckperms.standalone.app.integration.StandaloneUser;
@@ -73,7 +73,7 @@ public final class TestPluginBootstrap extends LPStandaloneBootstrap {
     }
 
     @Override
-    protected LPStandalonePlugin createTestPlugin() {
+    protected LPStandalonePlugin createPlugin() {
         this.plugin = new TestPlugin(this);
         return this.plugin;
     }
@@ -87,7 +87,7 @@ public final class TestPluginBootstrap extends LPStandaloneBootstrap {
 
         @Override
         protected DependencyManager createDependencyManager() {
-            return new TestDependencyManager();
+            return new LibraryDependencyManager();
         }
 
         @Override
@@ -95,34 +95,11 @@ public final class TestPluginBootstrap extends LPStandaloneBootstrap {
             return Stream.concat(
                     Stream.of(StandaloneUser.INSTANCE),
                     this.onlineSenders.stream()
-            ).map(player -> getSenderFactory().wrap(player));
+            ).map(player -> getSenderFactory().wrap(new StandaloneLibrarySender(player)));
         }
 
         public void addOnlineSender(StandaloneSender player) {
             this.onlineSenders.add(player);
-        }
-    }
-
-    static final class TestDependencyManager implements DependencyManager {
-
-        @Override
-        public void loadDependencies(Set<Dependency> dependencies) {
-
-        }
-
-        @Override
-        public void loadStorageDependencies(Set<StorageType> storageTypes, boolean redis, boolean rabbitmq, boolean nats) {
-
-        }
-
-        @Override
-        public ClassLoader obtainClassLoaderWith(Set<Dependency> dependencies) {
-            return getClass().getClassLoader();
-        }
-
-        @Override
-        public void close() {
-
         }
     }
 }

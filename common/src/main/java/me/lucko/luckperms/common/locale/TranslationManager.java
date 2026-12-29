@@ -31,9 +31,7 @@ import me.lucko.luckperms.common.util.MoreFiles;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.translation.GlobalTranslator;
-import net.kyori.adventure.translation.TranslationRegistry;
 import net.kyori.adventure.translation.Translator;
-import net.kyori.adventure.util.UTF8ResourceBundleControl;
 import org.jspecify.annotations.Nullable;
 
 import java.io.BufferedReader;
@@ -59,7 +57,7 @@ public class TranslationManager {
 
     private final LuckPermsPlugin plugin;
     private final Set<Locale> installed = ConcurrentHashMap.newKeySet();
-    private TranslationRegistry registry;
+    private ResourceBundleTranslator registry;
 
     private final Path translationsDirectory;
     private final Path repositoryTranslationsDirectory;
@@ -96,12 +94,11 @@ public class TranslationManager {
     }
 
     public void reload() {
-        TranslationRegistry previous = this.registry;
+        ResourceBundleTranslator previous = this.registry;
         this.installed.clear();
 
         // create a translation registry
-        this.registry = TranslationRegistry.create(Key.key("luckperms", "main"));
-        this.registry.defaultLocale(DEFAULT_LOCALE);
+        this.registry = new ResourceBundleTranslator(Key.key("luckperms", "main"), DEFAULT_LOCALE);
 
         // load custom translations first, then the base (built-in) translations after.
         loadFromFileSystem(this.customTranslationsDirectory, false);
@@ -118,12 +115,22 @@ public class TranslationManager {
     }
 
     /**
+     * Removes the translations from the global translator.
+     */
+    public void close() {
+        if (this.registry != null) {
+            GlobalTranslator.translator().removeSource(this.registry);
+            this.registry = null;
+        }
+    }
+
+    /**
      * Loads the base (English) translations from the jar file.
      */
     private void loadFromResourceBundle() {
-        ResourceBundle bundle = ResourceBundle.getBundle("luckperms", DEFAULT_LOCALE, UTF8ResourceBundleControl.get());
+        ResourceBundle bundle = ResourceBundle.getBundle("luckperms", DEFAULT_LOCALE);
         try {
-            this.registry.registerAll(DEFAULT_LOCALE, bundle, false);
+            this.registry.registerAll(DEFAULT_LOCALE, bundle);
         } catch (IllegalArgumentException e) {
             if (!isAdventureDuplicatesException(e)) {
                 this.plugin.getLogger().warn("Error loading default locale file", e);
@@ -167,7 +174,7 @@ public class TranslationManager {
             Locale localeWithoutCountry = new Locale(locale.getLanguage());
             if (!locale.equals(localeWithoutCountry) && !localeWithoutCountry.equals(DEFAULT_LOCALE) && this.installed.add(localeWithoutCountry)) {
                 try {
-                    this.registry.registerAll(localeWithoutCountry, bundle, false);
+                    this.registry.registerAll(localeWithoutCountry, bundle);
                 } catch (IllegalArgumentException e) {
                     // ignore
                 }
@@ -189,7 +196,7 @@ public class TranslationManager {
             bundle = new PropertyResourceBundle(reader);
         }
 
-        this.registry.registerAll(locale, bundle, false);
+        this.registry.registerAll(locale, bundle);
         this.installed.add(locale);
         return Maps.immutableEntry(locale, bundle);
     }

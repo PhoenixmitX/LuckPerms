@@ -23,7 +23,7 @@
  *  SOFTWARE.
  */
 
-package me.lucko.luckperms.standalone;
+package me.lucko.luckperms.library;
 
 import me.lucko.luckperms.common.cacheddata.CacheMetadata;
 import me.lucko.luckperms.common.calculator.CalculatorFactory;
@@ -42,10 +42,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-public class StandaloneCalculatorFactory implements CalculatorFactory {
-    private final LPStandalonePlugin plugin;
+public class LibraryCalculatorFactory implements CalculatorFactory {
+    private final LPLibraryPlugin<?> plugin;
 
-    public StandaloneCalculatorFactory(LPStandalonePlugin plugin) {
+    public LibraryCalculatorFactory(LPLibraryPlugin<?> plugin) {
         this.plugin = plugin;
     }
 

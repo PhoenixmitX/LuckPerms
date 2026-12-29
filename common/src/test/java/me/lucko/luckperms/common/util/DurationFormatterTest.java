@@ -25,12 +25,11 @@
 
 package me.lucko.luckperms.common.util;
 
+import me.lucko.luckperms.common.locale.ResourceBundleTranslator;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.renderer.TranslatableComponentRenderer;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
-import net.kyori.adventure.translation.TranslationRegistry;
-import net.kyori.adventure.util.UTF8ResourceBundleControl;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -51,10 +50,10 @@ public class DurationFormatterTest {
 
     @BeforeAll
     public static void setupRenderer() {
-        TranslationRegistry registry = TranslationRegistry.create(Key.key("luckperms", "test"));
+        ResourceBundleTranslator registry = new ResourceBundleTranslator(Key.key("luckperms", "test"), Locale.ENGLISH);
 
-        ResourceBundle bundle = ResourceBundle.getBundle("luckperms", Locale.ENGLISH, UTF8ResourceBundleControl.get());
-        registry.registerAll(Locale.ENGLISH, bundle, false);
+        ResourceBundle bundle = ResourceBundle.getBundle("luckperms", Locale.ENGLISH);
+        registry.registerAll(Locale.ENGLISH, bundle);
 
         renderer = TranslatableComponentRenderer.usingTranslationSource(registry);
     }

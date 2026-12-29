@@ -23,21 +23,35 @@
  *  SOFTWARE.
  */
 
-package me.lucko.luckperms.standalone.stub;
+package me.lucko.luckperms.standalone;
 
-import me.lucko.luckperms.common.context.manager.SimpleContextManager;
-import me.lucko.luckperms.standalone.LPStandalonePlugin;
+import me.lucko.luckperms.common.command.utils.ArgumentTokenizer;
+import me.lucko.luckperms.common.sender.Sender;
+import me.lucko.luckperms.standalone.app.integration.CommandExecutor;
 import me.lucko.luckperms.standalone.app.integration.StandaloneSender;
 
-import java.util.UUID;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
-public class StandaloneContextManager extends SimpleContextManager<StandaloneSender, StandaloneSender> {
-    public StandaloneContextManager(LPStandalonePlugin plugin) {
-        super(plugin, StandaloneSender.class, StandaloneSender.class);
+public class StandaloneCommandExecutor implements CommandExecutor {
+    private final LPStandalonePlugin plugin;
+
+    public StandaloneCommandExecutor(LPStandalonePlugin plugin) {
+        this.plugin = plugin;
     }
 
     @Override
-    public UUID getUniqueId(StandaloneSender player) {
-        return player.getUniqueId();
+    public CompletableFuture<Void> execute(StandaloneSender player, String command) {
+        Sender wrapped = this.plugin.getSenderFactory().wrap(new StandaloneLibrarySender(player));
+        List<String> arguments = ArgumentTokenizer.EXECUTE.tokenizeInput(command);
+        return this.plugin.getCommandManager().executeCommand(wrapped, "lp", arguments);
     }
+
+    @Override
+    public List<String> tabComplete(StandaloneSender player, String command) {
+        Sender wrapped = this.plugin.getSenderFactory().wrap(new StandaloneLibrarySender(player));
+        List<String> arguments = ArgumentTokenizer.TAB_COMPLETE.tokenizeInput(command);
+        return this.plugin.getCommandManager().tabCompleteCommand(wrapped, arguments);
+    }
+
 }
