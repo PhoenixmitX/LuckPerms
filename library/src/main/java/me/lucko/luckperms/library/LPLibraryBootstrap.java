@@ -169,8 +169,7 @@ public class LPLibraryBootstrap<P> implements LuckPermsBootstrap {
     @Override
     public ClassPathAppender getClassPathAppender() {
         return file -> {
-            throw new UnsupportedOperationException("Jar files can't be loaded at runtime when LuckPerms is used as a library. " +
-                    "Extensions can be registered using the API instead.");
+            throw new UnsupportedOperationException("Extensions can't be loaded when LuckPerms is used as a library.");
         };
     }
 

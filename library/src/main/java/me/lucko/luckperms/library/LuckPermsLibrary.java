@@ -36,9 +36,11 @@ import org.jspecify.annotations.Nullable;
 import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -75,10 +77,18 @@ import java.util.function.Supplier;
  * {@link LuckPermsLibraryBuilder#dataSource(javax.sql.DataSource)}.</p>
  */
 public class LuckPermsLibrary implements AutoCloseable {
+    /** How long to wait for changes to be saved before LuckPerms is stopped */
+    private static final long PENDING_CHANGES_TIMEOUT_SECONDS = 10;
+
     private final LPLibraryBootstrap<?> bootstrap;
 
     /** Completes when LuckPerms has stopped, null if it is running. */
     private volatile @Nullable CompletableFuture<Void> closeFuture = null;
+    /** The thread which is stopping LuckPerms */
+    private volatile @Nullable Thread closeThread = null;
+
+    /** Completed when the change is saved */
+    private final Set<CompletableFuture<Void>> pendingChanges = ConcurrentHashMap.newKeySet();
 
     LuckPermsLibrary(LPLibraryBootstrap<?> bootstrap) {
         this.bootstrap = bootstrap;
@@ -118,9 +128,39 @@ public class LuckPermsLibrary implements AutoCloseable {
     }
 
     /**
+     * Makes failures caused by stopping LuckPerms recognisable.
+     */
+    private <T> CompletableFuture<T> explainFailure(CompletableFuture<T> future) {
+        return future.handle((result, e) -> {
+            if (e == null) {
+                return result;
+            }
+            Throwable cause = e instanceof CompletionException && e.getCause() != null ? e.getCause() : e;
+            if (this.closeFuture != null && cause.getClass() != IllegalStateException.class) {
+                cause = new IllegalStateException("LuckPerms is not running", cause);
+            }
+            throw new CompletionException(cause);
+        });
+    }
+
+    /**
+     * Gets if the current thread is one of the threads LuckPerms uses to execute asynchronous tasks. Among others, this is
+     * the case for actions passed to {@link #modifyUser(UUID, Consumer)}, and for callbacks of futures and events which don't
+     * use an executor of the application.
+     *
+     * <p>It is not possible to wait until LuckPerms has stopped on such a thread, see {@link #close()}.</p>
+     *
+     * @return true if this is a thread of LuckPerms
+     */
+    public boolean isWorkerThread() {
+        return this.bootstrap.isWorkerThread() || Thread.currentThread() == this.closeThread;
+    }
+
+    /**
      * Gets the LuckPerms API.
      *
      * @return the api
+     * @throws IllegalStateException if LuckPerms is not running anymore
      */
     public LuckPerms getApi() {
         ensureRunning();
@@ -148,7 +188,7 @@ public class LuckPermsLibrary implements AutoCloseable {
      */
     public CompletableFuture<LibraryUser> loadUser(UUID uniqueId) {
         Objects.requireNonNull(uniqueId, "uniqueId");
-        return submit(() -> getApi().getUserManager().loadUser(uniqueId).thenApply(user -> new LibraryUser(user, user::getQueryOptions)));
+        return submit(() -> explainFailure(getApi().getUserManager().loadUser(uniqueId).thenApply(user -> new LibraryUser(user, user::getQueryOptions))));
     }
 
     /**
@@ -168,14 +208,24 @@ public class LuckPermsLibrary implements AutoCloseable {
     public CompletableFuture<Void> modifyUser(UUID uniqueId, Consumer<? super User> action) {
         Objects.requireNonNull(uniqueId, "uniqueId");
         Objects.requireNonNull(action, "action");
-        return submit(() -> {
+
+        // added before checking if LuckPerms is running, because close() could be called at the same time
+        CompletableFuture<Void> pending = new CompletableFuture<>();
+        this.pendingChanges.add(pending);
+
+        CompletableFuture<Void> future = submit(() -> {
             LuckPerms api = getApi();
             AtomicReference<User> modified = new AtomicReference<>();
-            return api.getUserManager().modifyUser(uniqueId, user -> {
+            return explainFailure(api.getUserManager().modifyUser(uniqueId, user -> {
                 action.accept(user);
                 modified.set(user);
-            }).thenRun(() -> api.getMessagingService().ifPresent(service -> service.pushUserUpdate(modified.get())));
+            }).thenRun(() -> api.getMessagingService().ifPresent(service -> service.pushUserUpdate(modified.get()))));
         });
+        future.whenComplete((result, e) -> {
+            this.pendingChanges.remove(pending);
+            pending.complete(null);
+        });
+        return future;
     }
 
     /**
@@ -224,7 +274,7 @@ public class LuckPermsLibrary implements AutoCloseable {
         return submit(() -> {
             LPLibraryPlugin<?> plugin = this.bootstrap.getPlugin();
             CommandManager commandManager = plugin.getCommandManager();
-            return commandManager.executeCommand(plugin.getSenderFactory().wrap(sender), this.bootstrap.getCommandLabel(), ArgumentTokenizer.EXECUTE.tokenizeInput(command));
+            return explainFailure(commandManager.executeCommand(plugin.getSenderFactory().wrap(sender), this.bootstrap.getCommandLabel(), ArgumentTokenizer.EXECUTE.tokenizeInput(command)));
         });
     }
 
@@ -256,24 +306,27 @@ public class LuckPermsLibrary implements AutoCloseable {
     /**
      * Stops LuckPerms, and waits until this is done. All open sessions are closed.
      *
-     * <p>This usually doesn't take long, but it can take up to two minutes if something is blocking LuckPerms. Use
+     * <p>Changes which were started using {@link #modifyUser(UUID, Consumer)} before are still saved, if this is possible
+     * within a few seconds.</p>
+     *
+     * <p>This usually doesn't take long, but it can take more than two minutes if something is blocking LuckPerms. Use
      * {@link #close(Duration)} to limit the time.</p>
      *
-     * <p>If this is called by a thread of LuckPerms, for example in a callback of a future, then it only starts to stop
-     * LuckPerms, because it is not possible to wait until this thread is finished.</p>
+     * <p>If this is called by a {@link #isWorkerThread() thread of LuckPerms}, then it only starts to stop LuckPerms, because
+     * it is not possible to wait until this thread is finished.</p>
      */
     @Override
     public void close() {
         CompletableFuture<Void> future = new CompletableFuture<>();
         if (!startClosing(future)) {
             future = Objects.requireNonNull(this.closeFuture);
-            if (!this.bootstrap.isWorkerThread()) {
+            if (!isWorkerThread()) {
                 await(future, null);
             }
             return;
         }
 
-        if (this.bootstrap.isWorkerThread()) {
+        if (isWorkerThread()) {
             closeInBackground(future);
         } else {
             close(future);
@@ -288,8 +341,8 @@ public class LuckPermsLibrary implements AutoCloseable {
      * application from exiting.</p>
      *
      * @param timeout the maximum time to wait
-     * @return true if LuckPerms has stopped, false if it is still stopping. This is always the case if the method is
-     *         called by a thread of LuckPerms.
+     * @return true if LuckPerms has stopped, false if it is still stopping. If the method is called by a
+     *         {@link #isWorkerThread() thread of LuckPerms}, then it doesn't wait and always returns false.
      * @see #close()
      */
     public boolean close(Duration timeout) {
@@ -300,7 +353,7 @@ public class LuckPermsLibrary implements AutoCloseable {
         } else {
             future = Objects.requireNonNull(this.closeFuture);
         }
-        return !this.bootstrap.isWorkerThread() && await(future, timeout);
+        return !isWorkerThread() && await(future, timeout);
     }
 
     private synchronized boolean startClosing(CompletableFuture<Void> future) {
@@ -318,11 +371,28 @@ public class LuckPermsLibrary implements AutoCloseable {
     }
 
     private void close(CompletableFuture<Void> future) {
+        this.closeThread = Thread.currentThread();
         try {
+            awaitPendingChanges();
             this.bootstrap.onDisable();
+            this.closeThread = null;
             future.complete(null);
         } catch (Throwable e) {
+            this.closeThread = null;
             future.completeExceptionally(e);
+        }
+    }
+
+    private void awaitPendingChanges() {
+        CompletableFuture<?>[] pending = this.pendingChanges.toArray(new CompletableFuture<?>[0]);
+        try {
+            CompletableFuture.allOf(pending).get(PENDING_CHANGES_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (TimeoutException e) {
+            this.bootstrap.getPluginLogger().warn("Unable to wait any longer for changes of users to be saved. " + this.pendingChanges.size() + " of them might be lost.");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException e) {
+            throw new AssertionError(e); // always completed normally
         }
     }
 

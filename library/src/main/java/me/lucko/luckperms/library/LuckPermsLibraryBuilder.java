@@ -117,8 +117,9 @@ public final class LuckPermsLibraryBuilder {
      * {@link LuckPermsLibrary#close()} returns. LuckPerms permanently uses one of the connections if the database is
      * PostgreSQL.</p>
      *
-     * <p>Statements of LuckPerms fail if the database does not respond for 30 seconds, like they do without a data source.
-     * The time to obtain a connection depends on the data source, and is not limited by LuckPerms.</p>
+     * <p>If the database does not respond, then the time until LuckPerms notices this mostly depends on how long the data
+     * source waits for a connection, which is not limited by LuckPerms. In addition, statements fail after 30 seconds, like
+     * they do without a data source.</p>
      *
      * @param dataSource the data source
      * @return this builder
@@ -203,7 +204,8 @@ public final class LuckPermsLibraryBuilder {
      *
      * @return the running instance
      * @throws IllegalStateException if LuckPerms is already running, or if it was not able to start - for example
-     *                               because it could not connect to the database, or a database driver is missing
+     *                               because it could not connect to the database, or a database driver is missing. The
+     *                               message can contain connection details like the address and the username
      */
     public LuckPermsLibrary start() {
         return new LuckPermsLibrary(start(new LPLibraryBootstrap<>(this, LPLibraryBootstrap.NO_PLAYERS)));
@@ -216,7 +218,8 @@ public final class LuckPermsLibraryBuilder {
      * @param <P> the player type
      * @return the running instance
      * @throws IllegalStateException if LuckPerms is already running, or if it was not able to start - for example
-     *                               because it could not connect to the database, or a database driver is missing
+     *                               because it could not connect to the database, or a database driver is missing. The
+     *                               message can contain connection details like the address and the username
      */
     public <P> PlayerLuckPermsLibrary<P> start(PlayerPlatform<P> platform) {
         Objects.requireNonNull(platform, "platform");

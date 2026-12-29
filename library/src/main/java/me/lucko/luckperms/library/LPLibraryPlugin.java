@@ -32,6 +32,7 @@ import me.lucko.luckperms.common.command.CommandManager;
 import me.lucko.luckperms.common.config.ConfigKeys;
 import me.lucko.luckperms.common.config.LuckPermsConfiguration;
 import me.lucko.luckperms.common.config.generic.adapter.ConfigurationAdapter;
+import me.lucko.luckperms.common.config.generic.adapter.EnvironmentVariableConfigAdapter;
 import me.lucko.luckperms.common.config.generic.adapter.MultiConfigurationAdapter;
 import me.lucko.luckperms.common.dependencies.DependencyManager;
 import me.lucko.luckperms.common.event.AbstractEventBus;
@@ -56,6 +57,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
@@ -182,7 +184,8 @@ public class LPLibraryPlugin<P> extends AbstractLuckPermsPlugin {
             }
         });
         if (!missing.isEmpty()) {
-            throw new IllegalStateException("Missing settings for the database: " + String.join(", ", missing));
+            throw new IllegalStateException("Missing settings for the database: " + String.join(", ", missing) + " (as environment variables: " +
+                    missing.stream().map(EnvironmentVariableConfigAdapter::getVariableName).collect(Collectors.joining(", ")) + ")");
         }
     }
 

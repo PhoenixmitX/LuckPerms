@@ -40,14 +40,24 @@ public class EnvironmentVariableConfigAdapter extends StringBasedConfigurationAd
         this.plugin = plugin;
     }
 
-    @Override
-    protected @Nullable String resolveValue(String path) {
+    /**
+     * Gets the name of the environment variable for a path.
+     *
+     * @param path the path
+     * @return the name of the variable
+     */
+    public static String getVariableName(String path) {
         // e.g.
         // 'server'            -> LUCKPERMS_SERVER
         // 'data.table_prefix' -> LUCKPERMS_DATA_TABLE_PREFIX
-        String key = PREFIX + path.toUpperCase(Locale.ROOT)
+        return PREFIX + path.toUpperCase(Locale.ROOT)
                 .replace('-', '_')
                 .replace('.', '_');
+    }
+
+    @Override
+    protected @Nullable String resolveValue(String path) {
+        String key = getVariableName(path);
 
         String value = System.getenv(key);
         if (value != null) {

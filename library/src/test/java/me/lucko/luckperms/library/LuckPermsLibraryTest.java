@@ -40,6 +40,7 @@ import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import net.kyori.adventure.translation.GlobalTranslator;
 import net.luckperms.api.LuckPermsProvider;
 import net.luckperms.api.context.ContextCalculator;
+import net.luckperms.api.extension.Extension;
 import net.luckperms.api.node.Node;
 import net.luckperms.api.node.types.InheritanceNode;
 import net.luckperms.api.node.types.MetaNode;
@@ -356,13 +357,13 @@ public class LuckPermsLibraryTest {
         e = assertThrows(IllegalStateException.class, () -> builder(dir)
                 .settings(ImmutableMap.of("storage-method", "mariadb", "data.address", "localhost", "data.username", "luckperms"))
                 .start());
-        assertTrue(e.getMessage().contains("data.database, data.password"), e.getMessage());
+        assertTrue(e.getMessage().contains("data.database, data.password (as environment variables: LUCKPERMS_DATA_DATABASE, LUCKPERMS_DATA_PASSWORD)"), e.getMessage());
 
         // empty values, but the password is allowed to be empty
         e = assertThrows(IllegalStateException.class, () -> builder(dir)
                 .settings(ImmutableMap.of("storage-method", "mariadb", "data.address", "", "data.database", " ", "data.username", "luckperms", "data.password", ""))
                 .start());
-        assertTrue(e.getMessage().endsWith("data.address, data.database"), e.getMessage());
+        assertTrue(e.getMessage().contains("data.address, data.database ("), e.getMessage());
         e = assertThrows(IllegalStateException.class, () -> builder(dir).settings(ImmutableMap.of("storage-method", "")).start());
         assertTrue(e.getMessage().contains("Unknown storage method"), e.getMessage());
 
@@ -540,9 +541,10 @@ public class LuckPermsLibraryTest {
 
     @Test
     public void testCloseWhileLoading(@TempDir Path dir) {
+        // a separate directory each time, because it can take a moment until H2 has closed its files
         for (int i = 0; i < 5; i++) {
             List<CompletableFuture<UserSession>> futures = new ArrayList<>();
-            try (LuckPermsLibrary luckPerms = builder(dir).start()) {
+            try (LuckPermsLibrary luckPerms = builder(dir.resolve(String.valueOf(i))).start()) {
                 for (int j = 0; j < 100; j++) {
                     futures.add(luckPerms.openSession(UUID.randomUUID()));
                 }
@@ -705,12 +707,13 @@ public class LuckPermsLibraryTest {
     @Test
     public void testCloseInCallback(@TempDir Path dir) {
         LuckPermsLibrary luckPerms1 = builder(dir).start();
-        CompletableFuture<Void> closed = new CompletableFuture<>();
+        assertFalse(luckPerms1.isWorkerThread());
+        CompletableFuture<Boolean> closed = new CompletableFuture<>();
         luckPerms1.modifyUser(UNIQUE_ID, user -> {
             luckPerms1.close();
-            closed.complete(null);
+            closed.complete(luckPerms1.isWorkerThread());
         });
-        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> closed.join());
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> assertTrue(closed.join()));
         assertTimeoutPreemptively(Duration.ofSeconds(30), () -> luckPerms1.close());
 
         LuckPermsLibrary luckPerms2 = builder(dir).start();
@@ -718,6 +721,91 @@ public class LuckPermsLibraryTest {
         luckPerms2.modifyUser(UNIQUE_ID, user -> result.complete(luckPerms2.close(Duration.ofSeconds(30))));
         assertTimeoutPreemptively(Duration.ofSeconds(5), () -> assertFalse(result.join()));
         assertTrue(luckPerms2.close(Duration.ofSeconds(30)));
+
+        // in a command, which is not executed by one of the worker threads
+        LuckPermsLibrary luckPerms3 = builder(dir).start();
+        assertTimeoutPreemptively(Duration.ofSeconds(30), () -> {
+            luckPerms3.executeConsoleCommand("info", message -> luckPerms3.close()).handle((r, e) -> null).join();
+            luckPerms3.close();
+        });
+
+        // by something which is called while LuckPerms is stopping
+        LuckPermsLibrary luckPerms4 = builder(dir).start();
+        AtomicInteger calls = new AtomicInteger();
+        luckPerms4.getBootstrap().getPlugin().getExtensionManager().loadExtension(new Extension() {
+            @Override
+            public void load() {
+
+            }
+
+            @Override
+            public void unload() {
+                assertTrue(luckPerms4.isWorkerThread());
+                luckPerms4.close();
+                assertFalse(luckPerms4.close(Duration.ofSeconds(30)));
+                calls.incrementAndGet();
+            }
+        });
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> luckPerms4.close());
+        assertEquals(1, calls.get());
+    }
+
+    @Test
+    public void testPendingChangesAreSavedBeforeClose(@TempDir Path dir) {
+        List<UUID> uniqueIds = new ArrayList<>();
+        List<CompletableFuture<Void>> futures = new ArrayList<>();
+        try (LuckPermsLibrary luckPerms = builder(dir).start()) {
+            for (int i = 0; i < 200; i++) {
+                UUID uniqueId = UUID.randomUUID();
+                uniqueIds.add(uniqueId);
+                futures.add(luckPerms.modifyUser(uniqueId, user -> user.data().add(Node.builder("test.saved").build())));
+            }
+        }
+
+        try (LuckPermsLibrary luckPerms = builder(dir).start()) {
+            for (int i = 0; i < 200; i++) {
+                assertTrue(futures.get(i).isDone());
+                futures.get(i).join();
+                assertTrue(luckPerms.loadUser(uniqueIds.get(i)).join().hasPermission("test.saved"));
+            }
+        }
+    }
+
+    @Test
+    public void testFailuresCausedByClose(@TempDir Path dir) {
+        int failures = 0;
+        // a separate directory each time, because it can take a moment until H2 has closed its files
+        for (int i = 0; i < 5; i++) {
+            List<CompletableFuture<?>> futures = new ArrayList<>();
+            try (LuckPermsLibrary luckPerms = builder(dir.resolve(String.valueOf(i))).start()) {
+                for (int j = 0; j < 100; j++) {
+                    futures.add(luckPerms.loadUser(UUID.randomUUID()).thenApply(user -> Node.builder("test").build()));
+                    futures.add(luckPerms.loadUser(UUID.randomUUID()));
+                    futures.add(luckPerms.openSession(UUID.randomUUID()));
+                    futures.add(luckPerms.openSession(UUID.randomUUID(), "Test" + j));
+                }
+            }
+            for (int j = 0; j < futures.size(); j++) {
+                if (j % 4 == 0) {
+                    continue; // the callback of the application
+                }
+                Throwable e = futures.get(j).handle((r, ex) -> ex).orTimeout(5, TimeUnit.SECONDS).join();
+                if (e != null) {
+                    failures++;
+                    Throwable cause = e instanceof CompletionException ? e.getCause() : e;
+                    assertEquals(IllegalStateException.class, cause.getClass(), Throwables.getStackTraceAsString(e));
+                    assertEquals("LuckPerms is not running", cause.getMessage());
+                }
+            }
+        }
+        assertTrue(failures > 0);
+
+        // failures which have nothing to do with it are not changed
+        try (LuckPermsLibrary luckPerms = builder(dir).start()) {
+            assertFails(UnsupportedOperationException.class, () -> luckPerms.modifyUser(UNIQUE_ID, user -> {
+                throw new UnsupportedOperationException();
+            }));
+        }
     }
 
     @Test

@@ -88,6 +88,9 @@ final class UserSessionManager<P> {
                 return new UserSession(user, queryOptions, () -> closeSession(uniqueId, entry));
             } catch (Throwable e) {
                 closeSession(uniqueId, entry);
+                if (this.closed) {
+                    throw new IllegalStateException("LuckPerms is not running", e);
+                }
                 throw e;
             }
         }, this.plugin.getBootstrap().getScheduler().async());
