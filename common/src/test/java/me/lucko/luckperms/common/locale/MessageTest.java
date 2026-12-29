@@ -48,8 +48,6 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.ComponentIteratorFlag;
 import net.kyori.adventure.text.ComponentIteratorType;
 import net.kyori.adventure.text.TranslatableComponent;
-import net.kyori.adventure.translation.TranslationRegistry;
-import net.kyori.adventure.util.UTF8ResourceBundleControl;
 import net.luckperms.api.actionlog.Action;
 import net.luckperms.api.context.ContextSet;
 import net.luckperms.api.model.data.DataType;
@@ -109,16 +107,16 @@ public class MessageTest {
             "luckperms.command.misc.invalid-input-empty-stub"
     );
 
-    private static TranslationRegistry registry;
+    private static ResourceBundleTranslator registry;
     private static Set<String> translationKeys;
 
     @BeforeAll
     public static void setupRenderer() {
-        registry = TranslationRegistry.create(Key.key("luckperms", "test"));
+        registry = new ResourceBundleTranslator(Key.key("luckperms", "test"), Locale.ENGLISH);
 
-        ResourceBundle bundle = ResourceBundle.getBundle("luckperms", Locale.ENGLISH, UTF8ResourceBundleControl.get());
+        ResourceBundle bundle = ResourceBundle.getBundle("luckperms", Locale.ENGLISH);
         translationKeys = ImmutableSet.copyOf(bundle.keySet());
-        registry.registerAll(Locale.ENGLISH, bundle, false);
+        registry.registerAll(Locale.ENGLISH, bundle);
     }
 
     private static Stream<Field> getMessageFields() {
