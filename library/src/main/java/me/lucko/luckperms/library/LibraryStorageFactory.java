@@ -95,22 +95,12 @@ public class LibraryStorageFactory extends StorageFactory {
     }
 
     private static Connection getConnection(DataSource dataSource) throws SQLException {
-        Connection connection = dataSource.getConnection();
-        try {
-            // changes are never committed explicitly
-            if (!connection.getAutoCommit()) {
-                connection.setAutoCommit(true);
-            }
-        } catch (SQLException e) {
-            connection.close();
-            throw e;
-        }
-        return connection;
+        return LibraryConnection.wrap(dataSource.getConnection());
     }
 
     static ConnectionFactory createConnectionFactory(DataSource dataSource) {
         String database;
-        try (Connection connection = dataSource.getConnection()) {
+        try (Connection connection = getConnection(dataSource)) {
             database = connection.getMetaData().getDatabaseProductName();
         } catch (SQLException e) {
             throw new IllegalStateException("Unable to connect to the database", e);
