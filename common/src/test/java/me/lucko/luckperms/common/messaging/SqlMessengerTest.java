@@ -109,6 +109,33 @@ public class SqlMessengerTest {
     }
 
     @Test
+    public void testLateErrorsAreNotANewOutage() throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch fail = new CountDownLatch(1);
+
+        PluginLogger logger = mock(PluginLogger.class);
+        TestMessenger messenger = new TestMessenger(logger, () -> {
+            started.countDown();
+            try {
+                fail.await();
+            } catch (InterruptedException e) {
+                // ignore
+            }
+            throw new SQLException("test");
+        });
+
+        // starts during the outage, and is still waiting when it is over
+        CompletableFuture<Void> housekeeping = CompletableFuture.runAsync(messenger::runHousekeeping);
+        assertTrue(started.await(5, TimeUnit.SECONDS));
+        messenger.connectionSupplier = () -> mock(Connection.class, RETURNS_DEEP_STUBS);
+        messenger.pollMessages();
+
+        fail.countDown();
+        housekeeping.get(5, TimeUnit.SECONDS);
+        verifyNoMoreInteractions(logger);
+    }
+
+    @Test
     public void testPollsDoNotPileUp() throws Exception {
         AtomicInteger connections = new AtomicInteger();
         CountDownLatch started = new CountDownLatch(1);

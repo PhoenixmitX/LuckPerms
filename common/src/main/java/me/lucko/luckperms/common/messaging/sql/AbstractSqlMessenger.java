@@ -56,6 +56,8 @@ public abstract class AbstractSqlMessenger implements Messenger {
     private final AtomicBoolean polling = new AtomicBoolean(false);
     /** If the last attempt to use the database has failed */
     private final AtomicBoolean failing = new AtomicBoolean(false);
+    /** When the database was used successfully for the last time */
+    private volatile long lastSuccess = System.nanoTime();
 
     protected AbstractSqlMessenger(PluginLogger logger, IncomingMessageConsumer consumer) {
         this.logger = logger;
@@ -113,6 +115,7 @@ public abstract class AbstractSqlMessenger implements Messenger {
             return;
         }
 
+        long startTime = System.nanoTime();
         try (Connection c = getConnection()) {
             try (PreparedStatement ps = c.prepareStatement("INSERT INTO `" + getTableName() + "` (`time`, `msg`) VALUES(NOW(), ?)")) {
                 ps.setString(1, outgoingMessage.asEncodedString());
@@ -120,7 +123,7 @@ public abstract class AbstractSqlMessenger implements Messenger {
             }
             handleSuccess();
         } catch (SQLException e) {
-            if (!handleFailure(e)) {
+            if (!handleFailure(startTime, e)) {
                 this.logger.warn("Unable to send a message to other servers: " + e);
             }
         } finally {
@@ -148,6 +151,7 @@ public abstract class AbstractSqlMessenger implements Messenger {
             return;
         }
 
+        long startTime = System.nanoTime();
         try (Connection c = getConnection()) {
             try (PreparedStatement ps = c.prepareStatement("SELECT `id`, `msg` FROM `" + getTableName() + "` WHERE `id` > ? AND `time` > (NOW() - INTERVAL 30 SECOND)")) {
                 ps.setLong(1, this.lastId);
@@ -163,7 +167,7 @@ public abstract class AbstractSqlMessenger implements Messenger {
             }
             handleSuccess();
         } catch (SQLException e) {
-            handleFailure(e);
+            handleFailure(startTime, e);
         } finally {
             this.lock.readLock().unlock();
         }
@@ -176,19 +180,21 @@ public abstract class AbstractSqlMessenger implements Messenger {
             return;
         }
 
+        long startTime = System.nanoTime();
         try (Connection c = getConnection()) {
             try (PreparedStatement ps = c.prepareStatement("DELETE FROM `" + getTableName() + "` WHERE `time` < (NOW() - INTERVAL 60 SECOND)")) {
                 ps.execute();
             }
             handleSuccess();
         } catch (SQLException e) {
-            handleFailure(e);
+            handleFailure(startTime, e);
         } finally {
             this.lock.readLock().unlock();
         }
     }
 
     private void handleSuccess() {
+        this.lastSuccess = System.nanoTime();
         if (this.failing.compareAndSet(true, false)) {
             this.logger.info("The SQL messaging service is working again.");
         }
@@ -197,10 +203,16 @@ public abstract class AbstractSqlMessenger implements Messenger {
     /**
      * Logs the error, unless the previous attempt has failed too.
      *
+     * @param startTime when the attempt was started
      * @param e the error
      * @return if the error was logged
      */
-    private boolean handleFailure(SQLException e) {
+    private boolean handleFailure(long startTime, SQLException e) {
+        // it can take a while until an attempt fails, so the database might be working again already
+        if (startTime - this.lastSuccess < 0) {
+            return false;
+        }
+
         if (this.failing.compareAndSet(false, true)) {
             this.logger.warn("Unable to access the database used by the SQL messaging service. This message is not repeated until it is working again.", e);
             return true;
