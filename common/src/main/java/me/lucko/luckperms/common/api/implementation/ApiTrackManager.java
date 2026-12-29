@@ -30,10 +30,12 @@ import me.lucko.luckperms.common.model.Track;
 import me.lucko.luckperms.common.model.manager.track.TrackManager;
 import me.lucko.luckperms.common.plugin.LuckPermsPlugin;
 import me.lucko.luckperms.common.util.ImmutableCollectors;
+import me.lucko.luckperms.common.util.KeyedTaskQueue;
 import net.luckperms.api.event.cause.CreationCause;
 import net.luckperms.api.event.cause.DeletionCause;
 import org.jspecify.annotations.NonNull;
 
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -41,6 +43,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
 public class ApiTrackManager extends ApiAbstractManager<Track, net.luckperms.api.track.Track, TrackManager<?>> implements net.luckperms.api.track.TrackManager {
+    private final KeyedTaskQueue<String> modifyQueue = new KeyedTaskQueue<>();
+
     public ApiTrackManager(LuckPermsPlugin plugin, TrackManager<?> handle) {
         super(plugin, handle);
     }
@@ -80,12 +84,14 @@ public class ApiTrackManager extends ApiAbstractManager<Track, net.luckperms.api
         Objects.requireNonNull(name, "name");
         Objects.requireNonNull(action, "action");
 
-        return this.plugin.getStorage().createAndLoadTrack(name, CreationCause.API)
-                .thenApplyAsync(track -> {
-                    action.accept(track.getApiProxy());
-                    return track;
-                }, this.plugin.getBootstrap().getScheduler().async())
-                .thenCompose(track -> this.plugin.getStorage().saveTrack(track));
+        // the data is loaded, modified and then saved, so changes would be lost if this happened concurrently
+        return this.modifyQueue.submit(name.toLowerCase(Locale.ROOT), () ->
+                this.plugin.getStorage().createAndLoadTrack(name, CreationCause.API)
+                        .thenApplyAsync(track -> {
+                            action.accept(track.getApiProxy());
+                            return track;
+                        }, this.plugin.getBootstrap().getScheduler().async())
+                        .thenCompose(track -> this.plugin.getStorage().saveTrack(track)));
     }
 
     @Override
