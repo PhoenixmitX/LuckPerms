@@ -23,37 +23,36 @@
  *  SOFTWARE.
  */
 
-package me.lucko.luckperms.standalone;
+package me.lucko.luckperms.library;
 
-import me.lucko.luckperms.common.command.CommandManager;
-import me.lucko.luckperms.common.command.utils.ArgumentTokenizer;
-import me.lucko.luckperms.common.sender.Sender;
-import me.lucko.luckperms.standalone.app.integration.CommandExecutor;
-import me.lucko.luckperms.standalone.app.integration.StandaloneSender;
+import me.lucko.luckperms.common.model.User;
+import me.lucko.luckperms.common.plugin.util.AbstractConnectionListener;
+import org.jspecify.annotations.Nullable;
 
-import java.util.List;
-import java.util.concurrent.CompletableFuture;
+import java.util.UUID;
 
-public class StandaloneCommandManager extends CommandManager implements CommandExecutor {
-    private final LPStandalonePlugin plugin;
+public class LibraryConnectionListener extends AbstractConnectionListener {
+    private final LPLibraryPlugin<?> plugin;
 
-    public StandaloneCommandManager(LPStandalonePlugin plugin) {
+    public LibraryConnectionListener(LPLibraryPlugin<?> plugin) {
         super(plugin);
         this.plugin = plugin;
     }
 
-    @Override
-    public CompletableFuture<Void> execute(StandaloneSender player, String command) {
-        Sender wrapped = this.plugin.getSenderFactory().wrap(player);
-        List<String> arguments = ArgumentTokenizer.EXECUTE.tokenizeInput(command);
-        return executeCommand(wrapped, "lp", arguments);
-    }
+    User handleOpen(UUID uniqueId, @Nullable String username) {
+        User user;
+        if (username != null) {
+            user = loadUser(uniqueId, username);
+        } else {
+            this.plugin.getUserManager().getHouseKeeper().registerUsage(uniqueId);
+            user = this.plugin.getStorage().loadUser(uniqueId, null).join();
+        }
 
-    @Override
-    public List<String> tabComplete(StandaloneSender player, String command) {
-        Sender wrapped = this.plugin.getSenderFactory().wrap(player);
-        List<String> arguments = ArgumentTokenizer.TAB_COMPLETE.tokenizeInput(command);
-        return tabCompleteCommand(wrapped, arguments);
+        recordConnection(uniqueId);
+        if (username != null) {
+            this.plugin.getEventDispatcher().dispatchPlayerLoginProcess(uniqueId, username, user);
+        }
+        handleLoggedIn(uniqueId);
+        return user;
     }
-
 }

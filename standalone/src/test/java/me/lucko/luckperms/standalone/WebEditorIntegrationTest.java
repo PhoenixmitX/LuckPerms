@@ -114,7 +114,7 @@ public class WebEditorIntegrationTest {
             assertFalse(holders.isEmpty());
 
             // create a new editor session
-            Sender sender = plugin.getSenderFactory().wrap(StandaloneUser.INSTANCE);
+            Sender sender = plugin.getSenderFactory().wrap(new StandaloneLibrarySender(StandaloneUser.INSTANCE));
             WebEditorSession session = WebEditorSession.create(holders, Collections.emptyList(), sender, "lp", plugin);
             String bytebinKey = session.open();
             String bytesocksKey = session.getSocket().getSocket().channelId();

@@ -23,60 +23,59 @@
  *  SOFTWARE.
  */
 
-package me.lucko.luckperms.standalone;
+package me.lucko.luckperms.library;
 
 import me.lucko.luckperms.common.locale.TranslationManager;
 import me.lucko.luckperms.common.sender.SenderFactory;
-import me.lucko.luckperms.standalone.app.integration.StandaloneSender;
 import net.kyori.adventure.text.Component;
 import net.luckperms.api.util.Tristate;
 
 import java.util.UUID;
 
-public class StandaloneSenderFactory extends SenderFactory<LPStandalonePlugin, StandaloneSender> {
+public class LibrarySenderFactory extends SenderFactory<LPLibraryPlugin<?>, LibrarySender> {
 
-    public StandaloneSenderFactory(LPStandalonePlugin plugin) {
+    public LibrarySenderFactory(LPLibraryPlugin<?> plugin) {
         super(plugin);
     }
 
     @Override
-    protected String getName(StandaloneSender sender) {
+    protected String getName(LibrarySender sender) {
         return sender.getName();
     }
 
     @Override
-    protected UUID getUniqueId(StandaloneSender sender) {
+    protected UUID getUniqueId(LibrarySender sender) {
         return sender.getUniqueId();
     }
 
     @Override
-    protected void sendMessage(StandaloneSender sender, Component message) {
+    protected void sendMessage(LibrarySender sender, Component message) {
         Component rendered = TranslationManager.render(message, sender.getLocale());
         sender.sendMessage(rendered);
     }
 
     @Override
-    protected Tristate getPermissionValue(StandaloneSender sender, String node) {
+    protected Tristate getPermissionValue(LibrarySender sender, String node) {
         return sender.getPermissionValue(node);
     }
 
     @Override
-    protected boolean hasPermission(StandaloneSender sender, String node) {
-        return sender.hasPermission(node);
+    protected boolean hasPermission(LibrarySender sender, String node) {
+        return getPermissionValue(sender, node).asBoolean();
     }
 
     @Override
-    protected void performCommand(StandaloneSender sender, String command) {
-
+    protected void performCommand(LibrarySender sender, String command) {
+        sender.performCommand(command);
     }
 
     @Override
-    protected boolean isConsole(StandaloneSender sender) {
+    protected boolean isConsole(LibrarySender sender) {
         return sender.isConsole();
     }
 
     @Override
-    protected boolean shouldSplitNewlines(StandaloneSender sender) {
+    protected boolean shouldSplitNewlines(LibrarySender sender) {
         return true;
     }
 }

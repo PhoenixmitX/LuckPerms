@@ -22,7 +22,7 @@ jacocoTestReport {
 }
 
 dependencies {
-    implementation project(':common')
+    implementation project(':library')
     compileOnly project(':common:loader-utils')
     compileOnly project(':standalone:app')
 

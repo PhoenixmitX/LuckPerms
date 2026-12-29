@@ -23,13 +23,37 @@
  *  SOFTWARE.
  */
 
-package me.lucko.luckperms.standalone.stub;
+package me.lucko.luckperms.library;
 
+import com.google.common.collect.ImmutableMap;
+import me.lucko.luckperms.common.config.generic.adapter.StringBasedConfigurationAdapter;
 import me.lucko.luckperms.common.plugin.LuckPermsPlugin;
-import me.lucko.luckperms.common.plugin.util.AbstractConnectionListener;
+import org.jspecify.annotations.Nullable;
 
-public class StandaloneDummyConnectionListener extends AbstractConnectionListener {
-    public StandaloneDummyConnectionListener(LuckPermsPlugin plugin) {
-        super(plugin);
+/**
+ * Provides the options set by the application.
+ */
+public class LibrarySettingsConfigAdapter extends StringBasedConfigurationAdapter {
+    private final LuckPermsPlugin plugin;
+    private final ImmutableMap<String, String> settings;
+
+    public LibrarySettingsConfigAdapter(LuckPermsPlugin plugin, ImmutableMap<String, String> settings) {
+        this.plugin = plugin;
+        this.settings = settings;
+    }
+
+    @Override
+    protected @Nullable String resolveValue(String path) {
+        return this.settings.get(path);
+    }
+
+    @Override
+    public LuckPermsPlugin getPlugin() {
+        return this.plugin;
+    }
+
+    @Override
+    public void reload() {
+        // no-op
     }
 }

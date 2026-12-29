@@ -23,14 +23,13 @@
  *  SOFTWARE.
  */
 
-package me.lucko.luckperms.standalone.stub;
+package me.lucko.luckperms.library;
 
 import me.lucko.luckperms.common.api.LuckPermsApiProvider;
 import me.lucko.luckperms.common.event.AbstractEventBus;
-import me.lucko.luckperms.standalone.LPStandalonePlugin;
 
-public class StandaloneEventBus extends AbstractEventBus<Object> {
-    public StandaloneEventBus(LPStandalonePlugin plugin, LuckPermsApiProvider apiProvider) {
+public class LibraryEventBus extends AbstractEventBus<Object> {
+    public LibraryEventBus(LPLibraryPlugin<?> plugin, LuckPermsApiProvider apiProvider) {
         super(plugin, apiProvider);
     }
 

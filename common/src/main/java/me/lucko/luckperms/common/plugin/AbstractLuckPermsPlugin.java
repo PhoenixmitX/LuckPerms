@@ -142,7 +142,7 @@ public abstract class AbstractLuckPermsPlugin implements LuckPermsPlugin {
         // load configuration
         getLogger().info("Loading configuration...");
         ConfigurationAdapter configFileAdapter = provideConfigurationAdapter();
-        this.configuration = new LuckPermsConfiguration(this, new MultiConfigurationAdapter(this,
+        this.configuration = createConfiguration(new MultiConfigurationAdapter(this,
                 new FileSecretConfigAdapter(this),
                 new SystemPropertyConfigAdapter(this),
                 new EnvironmentVariableConfigAdapter(this),
@@ -182,7 +182,7 @@ public abstract class AbstractLuckPermsPlugin implements LuckPermsPlugin {
         this.translationRepository.scheduleRefresh();
 
         // now the configuration is loaded, we can create a storage factory and load initial dependencies
-        StorageFactory storageFactory = new StorageFactory(this);
+        StorageFactory storageFactory = createStorageFactory();
         this.dependencyManager.loadStorageDependencies(
                 storageFactory.getRequiredTypes(),
                 getConfiguration().get(ConfigKeys.REDIS_ENABLED),
@@ -341,6 +341,10 @@ public abstract class AbstractLuckPermsPlugin implements LuckPermsPlugin {
         return new DependencyManagerImpl(this, DependencyRepository.REMOTE_MAVEN_REPOSITORIES);
     }
 
+    protected LuckPermsConfiguration createConfiguration(ConfigurationAdapter adapter) {
+        return new LuckPermsConfiguration(this, adapter);
+    }
+
     protected Set<Dependency> getGlobalDependencies() {
         return EnumSet.of(
                 Dependency.ADVENTURE,
@@ -357,6 +361,10 @@ public abstract class AbstractLuckPermsPlugin implements LuckPermsPlugin {
     protected void registerHousekeepingTasks() {
         getBootstrap().getScheduler().asyncRepeating(new ExpireTemporaryTask(this), 3, TimeUnit.SECONDS);
         getBootstrap().getScheduler().asyncRepeating(new CacheHousekeepingTask(this), 2, TimeUnit.MINUTES);
+    }
+
+    protected StorageFactory createStorageFactory() {
+        return new StorageFactory(this);
     }
 
     protected abstract void setupSenderFactory();

@@ -1,0 +1,20 @@
+plugins {
+    id("java-library")
+}
+
+test {
+    useJUnitPlatform()
+}
+
+dependencies {
+    api project(':common')
+
+    implementation 'org.yaml:snakeyaml:1.33'
+
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.13.0'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+
+    testImplementation 'com.h2database:h2:2.1.214'
+    testImplementation 'com.zaxxer:HikariCP:6.3.0'
+    testImplementation 'org.mariadb.jdbc:mariadb-java-client:3.5.2'
+}

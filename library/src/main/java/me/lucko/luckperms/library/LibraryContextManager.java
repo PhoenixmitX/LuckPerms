@@ -23,18 +23,22 @@
  *  SOFTWARE.
  */
 
-package me.lucko.luckperms.standalone;
+package me.lucko.luckperms.library;
 
-import me.lucko.luckperms.common.messaging.InternalMessagingService;
-import me.lucko.luckperms.common.messaging.MessagingFactory;
+import me.lucko.luckperms.common.context.manager.SimpleContextManager;
 
-public class StandaloneMessagingFactory extends MessagingFactory<LPStandalonePlugin> {
-    public StandaloneMessagingFactory(LPStandalonePlugin plugin) {
-        super(plugin);
+import java.util.UUID;
+
+public class LibraryContextManager<P> extends SimpleContextManager<P, P> {
+    private final PlayerPlatform<P> platform;
+
+    public LibraryContextManager(LPLibraryPlugin<P> plugin, PlayerPlatform<P> platform) {
+        super(plugin, platform.getPlayerClass(), platform.getPlayerClass());
+        this.platform = platform;
     }
 
     @Override
-    protected InternalMessagingService getServiceFor(String messagingType) {
-        return super.getServiceFor(messagingType);
+    public UUID getUniqueId(P player) {
+        return this.platform.getUniqueId(player);
     }
 }

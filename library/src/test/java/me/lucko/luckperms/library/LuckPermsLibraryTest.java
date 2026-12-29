@@ -1,0 +1,436 @@
+/*
+ * This file is part of LuckPerms, licensed under the MIT License.
+ *
+ *  Copyright (c) lucko (Luck) <luck@lucko.me>
+ *  Copyright (c) contributors
+ *
+ *  Permission is hereby granted, free of charge, to any person obtaining a copy
+ *  of this software and associated documentation files (the "Software"), to deal
+ *  in the Software without restriction, including without limitation the rights
+ *  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ *  copies of the Software, and to permit persons to whom the Software is
+ *  furnished to do so, subject to the following conditions:
+ *
+ *  The above copyright notice and this permission notice shall be included in all
+ *  copies or substantial portions of the Software.
+ *
+ *  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ *  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ *  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ *  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ *  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ *  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ *  SOFTWARE.
+ */
+
+package me.lucko.luckperms.library;
+
+import com.google.common.base.Throwables;
+import com.google.common.collect.ImmutableMap;
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
+import me.lucko.luckperms.common.config.ConfigKeys;
+import me.lucko.luckperms.common.config.generic.key.ConfigKey;
+import me.lucko.luckperms.common.storage.StorageType;
+import me.lucko.luckperms.common.storage.misc.StorageCredentials;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import net.luckperms.api.LuckPermsProvider;
+import net.luckperms.api.context.ContextCalculator;
+import net.luckperms.api.node.Node;
+import net.luckperms.api.node.types.InheritanceNode;
+import net.luckperms.api.node.types.MetaNode;
+import net.luckperms.api.node.types.PrefixNode;
+import net.luckperms.api.platform.Platform;
+import net.luckperms.api.util.Tristate;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.Statement;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+public class LuckPermsLibraryTest {
+
+    private static final UUID UNIQUE_ID = UUID.fromString("c1d60c50-70b5-4722-8057-87767557e50d");
+
+    /** An example player type, as an application would have it */
+    private static final class TestPlayer {
+        private final UUID uniqueId;
+        private final String name;
+        private volatile String world;
+        private final List<String> messages = new CopyOnWriteArrayList<>();
+
+        private TestPlayer(UUID uniqueId, String name, String world) {
+            this.uniqueId = uniqueId;
+            this.name = name;
+            this.world = world;
+        }
+    }
+
+    private static final class TestPlatform implements PlayerPlatform<TestPlayer> {
+        @Override
+        public Class<TestPlayer> getPlayerClass() {
+            return TestPlayer.class;
+        }
+
+        @Override
+        public UUID getUniqueId(TestPlayer player) {
+            return player.uniqueId;
+        }
+
+        @Override
+        public String getUsername(TestPlayer player) {
+            return player.name;
+        }
+
+        @Override
+        public void sendMessage(TestPlayer player, Component message) {
+            player.messages.add(PlainTextComponentSerializer.plainText().serialize(message));
+        }
+    }
+
+    private static LuckPermsLibraryBuilder builder(Path dir) {
+        return LuckPermsLibrary.builder().dataDirectory(dir).setting(ConfigKeys.AUTO_INSTALL_TRANSLATIONS, false);
+    }
+
+    private static void addNodes(LuckPermsLibrary luckPerms, Node... nodes) {
+        luckPerms.modifyUser(UNIQUE_ID, user -> {
+            for (Node node : nodes) {
+                user.data().add(node);
+            }
+        }).join();
+    }
+
+    private static boolean isOnline(LuckPermsLibrary luckPerms) {
+        return luckPerms.getBootstrap().isPlayerOnline(UNIQUE_ID);
+    }
+
+    @Test
+    public void testLoadUser(@TempDir Path dir) {
+        try (LuckPermsLibrary luckPerms = builder(dir).start()) {
+            luckPerms.getApi().getGroupManager().createAndLoadGroup("staff").join();
+            addNodes(luckPerms,
+                    Node.builder("test.yes").build(),
+                    Node.builder("test.no").value(false).build(),
+                    MetaNode.builder("homes", "5").build(),
+                    MetaNode.builder("invalid", "abc").build(),
+                    PrefixNode.builder("[Staff] ", 10).build(),
+                    InheritanceNode.builder("staff").build()
+            );
+
+            LibraryUser user = luckPerms.loadUser(UNIQUE_ID).join();
+            assertEquals(UNIQUE_ID, user.getUniqueId());
+
+            assertTrue(user.hasPermission("test.yes"));
+            assertFalse(user.hasPermission("test.no"));
+            assertFalse(user.hasPermission("test.unset"));
+            assertEquals(Tristate.FALSE, user.checkPermission("test.no"));
+            assertEquals(Tristate.UNDEFINED, user.checkPermission("test.unset"));
+
+            assertEquals(Optional.of("5"), user.getMetaValue("homes"));
+            assertEquals(Optional.of(5), user.getMetaValue("homes", Integer::parseInt));
+            assertEquals(Optional.empty(), user.getMetaValue("invalid", Integer::parseInt));
+            assertEquals(Optional.empty(), user.getMetaValue("unset"));
+
+            assertEquals(Optional.of("[Staff] "), user.getPrefix());
+            assertEquals(Optional.empty(), user.getSuffix());
+
+            assertEquals("default", user.getPrimaryGroup());
+            assertTrue(user.isInGroup("staff"));
+            assertFalse(user.isInGroup("admin"));
+
+            assertFalse(isOnline(luckPerms));
+        }
+    }
+
+    @Test
+    public void testUserStaysLoadedUntilLastSessionIsClosed(@TempDir Path dir) throws Exception {
+        try (PlayerLuckPermsLibrary<TestPlayer> luckPerms = builder(dir).start(new TestPlatform())) {
+            TestPlayer first = new TestPlayer(UNIQUE_ID, "Test", "a");
+            TestPlayer second = new TestPlayer(UNIQUE_ID, "Test", "b");
+
+            UserSession session1 = luckPerms.openPlayerSession(first).join();
+            UserSession session2 = luckPerms.openPlayerSession(second).join();
+            UserSession session3 = luckPerms.openSession(UNIQUE_ID).join();
+            assertSame(session1.getUser(), session2.getUser());
+            assertEquals(1, luckPerms.getBootstrap().getPlayerCount());
+
+            // transient nodes are removed when a user goes offline
+            session1.getUser().transientData().add(Node.builder("test.transient").build());
+
+            // closing a session more than once doesn't affect the others
+            session1.close();
+            session1.close();
+            session1.close();
+            assertTrue(isOnline(luckPerms));
+            assertSame(second, luckPerms.getBootstrap().getPlayer(UNIQUE_ID).orElse(null));
+
+            session2.close();
+            assertTrue(isOnline(luckPerms));
+            assertEquals(Optional.empty(), luckPerms.getBootstrap().getPlayer(UNIQUE_ID));
+            Thread.sleep(200);
+            assertTrue(session3.hasPermission("test.transient"));
+
+            session3.close();
+            assertFalse(isOnline(luckPerms));
+            for (int i = 0; i < 100 && session3.hasPermission("test.transient"); i++) {
+                Thread.sleep(50);
+            }
+            assertFalse(session3.hasPermission("test.transient"));
+
+            // the user can come back
+            try (UserSession session4 = luckPerms.openPlayerSession(first).join()) {
+                assertTrue(isOnline(luckPerms));
+                assertSame(first, luckPerms.getBootstrap().getPlayer(UNIQUE_ID).orElse(null));
+            }
+            assertFalse(isOnline(luckPerms));
+        }
+    }
+
+    @Test
+    public void testConcurrentSessions(@TempDir Path dir) {
+        try (LuckPermsLibrary luckPerms = builder(dir).start()) {
+            CompletableFuture<?>[] futures = new CompletableFuture<?>[200];
+            for (int i = 0; i < futures.length; i++) {
+                futures[i] = luckPerms.openSession(UNIQUE_ID, "Test").thenAcceptAsync(session -> {
+                    assertTrue(isOnline(luckPerms));
+                    session.close();
+                });
+            }
+            CompletableFuture.allOf(futures).join();
+            assertFalse(isOnline(luckPerms));
+        }
+    }
+
+    @Test
+    public void testCancelledSessionIsClosed(@TempDir Path dir) {
+        try (LuckPermsLibrary luckPerms = builder(dir).start()) {
+            luckPerms.openSession(UNIQUE_ID).cancel(true);
+            assertFalse(isOnline(luckPerms));
+        }
+    }
+
+    @Test
+    public void testSessionSeesChanges(@TempDir Path dir) {
+        try (LuckPermsLibrary luckPerms = builder(dir).start(); UserSession session = luckPerms.openSession(UNIQUE_ID, "Test").join()) {
+            assertFalse(session.hasPermission("test.new"));
+            addNodes(luckPerms, Node.builder("test.new").build());
+            assertTrue(session.hasPermission("test.new"));
+
+            assertEquals(UNIQUE_ID, luckPerms.getApi().getUserManager().lookupUniqueId("Test").join());
+        }
+    }
+
+    @Test
+    public void testPlayerContexts(@TempDir Path dir) throws Exception {
+        try (PlayerLuckPermsLibrary<TestPlayer> luckPerms = builder(dir).start(new TestPlatform())) {
+            luckPerms.registerContextCalculator(ContextCalculator.forSingleContext("world", (TestPlayer player) -> player.world));
+            addNodes(luckPerms, Node.builder("test.world").withContext("world", "a").build());
+
+            TestPlayer first = new TestPlayer(UNIQUE_ID, "Test", "a");
+            TestPlayer second = new TestPlayer(UNIQUE_ID, "Test", "b");
+            assertThrows(IllegalStateException.class, () -> luckPerms.getUser(new TestPlayer(UUID.randomUUID(), "Offline", "a")));
+
+            UserSession session1 = luckPerms.openPlayerSession(first).join();
+            UserSession session2 = luckPerms.openPlayerSession(second).join();
+
+            // each session uses the contexts of its own player
+            assertTrue(session1.hasPermission("test.world"));
+            assertFalse(session2.hasPermission("test.world"));
+            assertTrue(luckPerms.getUser(first).hasPermission("test.world"));
+            assertFalse(luckPerms.getUser(second).hasPermission("test.world"));
+            assertTrue(luckPerms.getApi().getPlayerAdapter(TestPlayer.class).getPermissionData(first).checkPermission("test.world").asBoolean());
+
+            // changes are picked up without having to signal them
+            second.world = "a";
+            Thread.sleep(200);
+            assertTrue(session2.hasPermission("test.world"));
+        }
+    }
+
+    @Test
+    public void testCommands(@TempDir Path dir) {
+        try (PlayerLuckPermsLibrary<TestPlayer> luckPerms = builder(dir).setting(ConfigKeys.COMMANDS_RATE_LIMIT, false).commandLabel("test").start(new TestPlatform())) {
+            TestPlayer player = new TestPlayer(UNIQUE_ID, "Test", "a");
+            try (UserSession session = luckPerms.openPlayerSession(player).join()) {
+                // no permission
+                luckPerms.executePlayerCommand(player, "creategroup staff").join();
+                assertFalse(luckPerms.getApi().getGroupManager().isLoaded("staff"));
+                assertFalse(player.messages.isEmpty());
+
+                List<String> output = new CopyOnWriteArrayList<>();
+                luckPerms.executeConsoleCommand("user Test permission set luckperms.creategroup", message ->
+                        output.add(PlainTextComponentSerializer.plainText().serialize(message))).join();
+                assertTrue(output.get(0).contains("Set luckperms.creategroup to true"), output.toString());
+                assertTrue(session.hasPermission("luckperms.creategroup"));
+
+                output.clear();
+                luckPerms.executeConsoleCommand("user", message -> output.add(PlainTextComponentSerializer.plainText().serialize(message))).join();
+                assertTrue(output.toString().contains("/test user"), output.toString());
+
+                player.messages.clear();
+                luckPerms.executePlayerCommand(player, "creategroup staff").join();
+                assertTrue(luckPerms.getApi().getGroupManager().isLoaded("staff"), player.messages.toString());
+
+                assertEquals(List.of("creategroup"), luckPerms.tabCompletePlayerCommand(player, "createg"));
+                assertEquals(List.of("Test"), luckPerms.tabCompleteCommand(LibrarySender.console(message -> {}), "user Te"));
+            }
+        }
+    }
+
+    private static <T> T getSetting(LuckPermsLibraryBuilder builder, ConfigKey<T> key) {
+        try (LuckPermsLibrary luckPerms = builder.start()) {
+            return luckPerms.getBootstrap().getPlugin().getConfiguration().get(key);
+        }
+    }
+
+    @Test
+    public void testSettings(@TempDir Path dir) throws Exception {
+        assertEquals("global", getSetting(builder(dir), ConfigKeys.SERVER));
+        assertFalse(Files.exists(dir.resolve("config.yml")));
+
+        // the default file is created
+        assertEquals("global", getSetting(builder(dir).useConfigFile(true), ConfigKeys.SERVER));
+        assertTrue(Files.exists(dir.resolve("config.yml")));
+
+        // file < text < typed < system property
+        Files.write(dir.resolve("config.yml"), "server: file\nsync-minutes: 7\n".getBytes(StandardCharsets.UTF_8));
+        LuckPermsLibraryBuilder builder = builder(dir).useConfigFile(true);
+        assertEquals("file", getSetting(builder, ConfigKeys.SERVER));
+        builder.settings(ImmutableMap.of("server", "text"));
+        assertEquals("text", getSetting(builder, ConfigKeys.SERVER));
+        assertEquals(7, getSetting(builder, ConfigKeys.SYNC_TIME));
+        builder.setting(ConfigKeys.SERVER, "typed");
+        assertEquals("typed", getSetting(builder, ConfigKeys.SERVER));
+
+        System.setProperty("luckperms.server", "property");
+        try {
+            assertEquals("property", getSetting(builder, ConfigKeys.SERVER));
+        } finally {
+            System.clearProperty("luckperms.server");
+        }
+    }
+
+    @Test
+    public void testInvalidStorageSettings(@TempDir Path dir) {
+        Exception e = assertThrows(IllegalStateException.class, () -> builder(dir).settings(ImmutableMap.of("storage-method", "mariadbb")).start());
+        assertTrue(e.getMessage().contains("mariadbb"), e.getMessage());
+
+        e = assertThrows(IllegalStateException.class, () -> builder(dir)
+                .settings(ImmutableMap.of("storage-method", "mariadb", "data.address", "localhost", "data.username", "luckperms"))
+                .start());
+        assertTrue(e.getMessage().contains("data.database, data.password"), e.getMessage());
+
+        // credentials are not combined from different sources
+        System.setProperty("luckperms.data.address", "localhost");
+        try {
+            e = assertThrows(IllegalStateException.class, () -> builder(dir)
+                    .setting(ConfigKeys.STORAGE_METHOD, StorageType.MARIADB)
+                    .setting(ConfigKeys.DATABASE_VALUES, new StorageCredentials("typed", "typed", "typed", "typed"))
+                    .start());
+            assertTrue(e.getMessage().contains("data.database, data.username, data.password"), e.getMessage());
+        } finally {
+            System.clearProperty("luckperms.data.address");
+        }
+    }
+
+    @Test
+    public void testApplicationInfo(@TempDir Path dir) {
+        try (LuckPermsLibrary luckPerms = builder(dir).start()) {
+            assertEquals(Platform.Type.LIBRARY, luckPerms.getApi().getPlatform().getType());
+            assertEquals("Library", luckPerms.getBootstrap().getServerBrand());
+            assertEquals("n/a", luckPerms.getBootstrap().getServerVersion());
+        }
+        try (LuckPermsLibrary luckPerms = builder(dir).application("test", "1.0").start()) {
+            assertEquals("test", luckPerms.getBootstrap().getServerBrand());
+            assertEquals("1.0", luckPerms.getBootstrap().getServerVersion());
+        }
+    }
+
+    @Test
+    public void testDataSource(@TempDir Path dir) throws Exception {
+        HikariConfig config = new HikariConfig();
+        config.setJdbcUrl("jdbc:h2:" + dir.resolve("application").toAbsolutePath());
+        config.setAutoCommit(false); // LuckPerms needs to handle this
+        config.setMaximumPoolSize(2);
+
+        try (HikariDataSource dataSource = new HikariDataSource(config)) {
+            try (LuckPermsLibrary luckPerms = builder(dir).dataSource(dataSource).start()) {
+                addNodes(luckPerms, Node.builder("test.saved").build());
+            }
+
+            // still open, and the settings of the application are unchanged
+            try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+                assertFalse(connection.getAutoCommit());
+                try (ResultSet rs = statement.executeQuery("SELECT permission FROM `luckperms_user_permissions` WHERE permission = 'test.saved'")) {
+                    assertTrue(rs.next());
+                    assertEquals("test.saved", rs.getString(1));
+                }
+            }
+
+            try (LuckPermsLibrary luckPerms = builder(dir).dataSource(dataSource).start()) {
+                assertTrue(luckPerms.loadUser(UNIQUE_ID).join().hasPermission("test.saved"));
+            }
+        }
+
+        // no database files other than the one of the application
+        assertFalse(Files.exists(dir.resolve("luckperms-h2-v2.mv.db")));
+    }
+
+    @Test
+    public void testOnlyOneInstance(@TempDir Path dir) {
+        assertThrows(IllegalStateException.class, () -> LuckPermsLibrary.builder().start());
+
+        LuckPermsLibrary luckPerms = builder(dir).start();
+        assertThrows(IllegalStateException.class, () -> builder(dir).start());
+        assertSame(luckPerms.getApi(), LuckPermsProvider.get());
+
+        luckPerms.close();
+        luckPerms.close();
+        assertThrows(IllegalStateException.class, () -> luckPerms.openSession(UNIQUE_ID));
+        assertDoesNotThrow(() -> builder(dir).start().close());
+    }
+
+    @Test
+    public void testFailedStart(@TempDir Path dir) {
+        // unreachable database
+        Exception e = assertThrows(IllegalStateException.class, () -> builder(dir)
+                .setting(ConfigKeys.STORAGE_METHOD, StorageType.MARIADB)
+                .setting(ConfigKeys.DATABASE_VALUES, new StorageCredentials("127.0.0.1:1", "luckperms", "luckperms", "luckperms", 10, 10, 1800000, 0, 250, ImmutableMap.of()))
+                .start());
+        assertTrue(Throwables.getStackTraceAsString(e).contains("Connection refused"), Throwables.getStackTraceAsString(e));
+
+        // the application can still use the same database driver
+        assertDoesNotThrow(() -> DriverManager.getDriver("jdbc:mariadb://localhost/test"));
+
+        // missing driver
+        e = assertThrows(IllegalStateException.class, () -> builder(dir)
+                .setting(ConfigKeys.STORAGE_METHOD, StorageType.POSTGRESQL)
+                .setting(ConfigKeys.DATABASE_VALUES, new StorageCredentials("127.0.0.1:1", "luckperms", "luckperms", "luckperms"))
+                .start());
+        assertTrue(e.getMessage().contains("org.postgresql:postgresql:"), e.getMessage());
+        assertFalse(e.getMessage().contains("HikariCP"), e.getMessage());
+
+        // nothing is left behind
+        assertThrows(IllegalStateException.class, LuckPermsProvider::get);
+        assertDoesNotThrow(() -> builder(dir).start().close());
+        assertFalse(Thread.getAllStackTraces().keySet().stream().anyMatch(thread -> thread.getName().startsWith("luckperms-")));
+    }
+}

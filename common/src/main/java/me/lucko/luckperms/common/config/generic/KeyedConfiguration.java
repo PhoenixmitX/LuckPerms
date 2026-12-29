@@ -60,10 +60,14 @@ public class KeyedConfiguration {
         return this.values.get(key);
     }
 
+    protected <T> T resolve(ConfigKey<T> key, ConfigurationAdapter adapter) {
+        return key.get(adapter);
+    }
+
     protected void load(boolean initial) {
         for (ConfigKey<?> key : this.keys) {
             if (initial || key.reloadable()) {
-                this.values.put(key, key.get(this.adapter));
+                this.values.put(key, resolve(key, this.adapter));
             }
         }
     }
