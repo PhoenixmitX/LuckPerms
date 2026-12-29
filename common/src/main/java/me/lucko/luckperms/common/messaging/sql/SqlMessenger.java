@@ -43,7 +43,7 @@ public class SqlMessenger extends AbstractSqlMessenger {
     private SchedulerTask housekeepingTask;
 
     public SqlMessenger(LuckPermsPlugin plugin, SqlStorage sqlStorage, IncomingMessageConsumer consumer) {
-        super(consumer);
+        super(plugin.getLogger(), consumer);
         this.plugin = plugin;
         this.sqlStorage = sqlStorage;
     }

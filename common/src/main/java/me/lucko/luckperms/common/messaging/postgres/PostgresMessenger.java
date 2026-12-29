@@ -78,7 +78,7 @@ public class PostgresMessenger implements Messenger {
                 ps.execute();
             }
         } catch (Exception e) {
-            e.printStackTrace();
+            this.plugin.getLogger().warn("Unable to send a message to other servers", e);
         }
     }
 
@@ -151,10 +151,10 @@ public class PostgresMessenger implements Messenger {
 
             } catch (PSQLException e) {
                 if (!(e.getCause() instanceof SocketException && e.getCause().getMessage().equals("Socket closed"))) {
-                    e.printStackTrace();
+                    PostgresMessenger.this.plugin.getLogger().warn("Error whilst listening for messages from other servers", e);
                 }
             } catch (Exception e) {
-                e.printStackTrace();
+                PostgresMessenger.this.plugin.getLogger().warn("Error whilst listening for messages from other servers", e);
             } finally {
                 this.listeningThread.set(null);
             }
