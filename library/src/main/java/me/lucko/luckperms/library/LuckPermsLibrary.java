@@ -31,12 +31,21 @@ import net.kyori.adventure.text.Component;
 import net.luckperms.api.LuckPerms;
 import net.luckperms.api.model.user.User;
 import net.luckperms.api.model.user.UserManager;
+import org.jspecify.annotations.Nullable;
 
+import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /**
  * An instance of LuckPerms running inside of another application.
@@ -67,7 +76,9 @@ import java.util.function.Consumer;
  */
 public class LuckPermsLibrary implements AutoCloseable {
     private final LPLibraryBootstrap<?> bootstrap;
-    private volatile boolean closed = false;
+
+    /** Completes when LuckPerms has stopped, null if it is running. */
+    private volatile @Nullable CompletableFuture<Void> closeFuture = null;
 
     LuckPermsLibrary(LPLibraryBootstrap<?> bootstrap) {
         this.bootstrap = bootstrap;
@@ -87,8 +98,22 @@ public class LuckPermsLibrary implements AutoCloseable {
     }
 
     void ensureRunning() {
-        if (this.closed) {
+        if (this.closeFuture != null) {
             throw new IllegalStateException("LuckPerms is not running");
+        }
+    }
+
+    /**
+     * Starts an asynchronous action. If this is not possible, then the future fails instead of throwing an exception.
+     */
+    <T> CompletableFuture<T> submit(Supplier<CompletableFuture<T>> action) {
+        try {
+            ensureRunning();
+            return action.get();
+        } catch (RejectedExecutionException e) {
+            return CompletableFuture.failedFuture(new IllegalStateException("LuckPerms is not running", e));
+        } catch (RuntimeException e) {
+            return CompletableFuture.failedFuture(e);
         }
     }
 
@@ -103,6 +128,16 @@ public class LuckPermsLibrary implements AutoCloseable {
     }
 
     /**
+     * Gets the name of the storage which is being used, for example "MariaDB".
+     *
+     * @return the name of the storage
+     */
+    public String getStorageName() {
+        ensureRunning();
+        return this.bootstrap.getPlugin().getStorage().getName();
+    }
+
+    /**
      * Loads a user, for a one-off lookup.
      *
      * <p>The data is unloaded again after a short time. Use {@link #openSession(UUID)} for users who are active for
@@ -112,7 +147,8 @@ public class LuckPermsLibrary implements AutoCloseable {
      * @return the user
      */
     public CompletableFuture<LibraryUser> loadUser(UUID uniqueId) {
-        return getApi().getUserManager().loadUser(uniqueId).thenApply(user -> new LibraryUser(user, user::getQueryOptions));
+        Objects.requireNonNull(uniqueId, "uniqueId");
+        return submit(() -> getApi().getUserManager().loadUser(uniqueId).thenApply(user -> new LibraryUser(user, user::getQueryOptions)));
     }
 
     /**
@@ -130,12 +166,16 @@ public class LuckPermsLibrary implements AutoCloseable {
      * @return a future which completes when the changes are saved
      */
     public CompletableFuture<Void> modifyUser(UUID uniqueId, Consumer<? super User> action) {
-        LuckPerms api = getApi();
-        AtomicReference<User> modified = new AtomicReference<>();
-        return api.getUserManager().modifyUser(uniqueId, user -> {
-            action.accept(user);
-            modified.set(user);
-        }).thenRun(() -> api.getMessagingService().ifPresent(service -> service.pushUserUpdate(modified.get())));
+        Objects.requireNonNull(uniqueId, "uniqueId");
+        Objects.requireNonNull(action, "action");
+        return submit(() -> {
+            LuckPerms api = getApi();
+            AtomicReference<User> modified = new AtomicReference<>();
+            return api.getUserManager().modifyUser(uniqueId, user -> {
+                action.accept(user);
+                modified.set(user);
+            }).thenRun(() -> api.getMessagingService().ifPresent(service -> service.pushUserUpdate(modified.get())));
+        });
     }
 
     /**
@@ -147,23 +187,28 @@ public class LuckPermsLibrary implements AutoCloseable {
      * @return the session, once the data is loaded
      */
     public CompletableFuture<UserSession> openSession(UUID uniqueId) {
-        ensureRunning();
-        return this.bootstrap.getSessionManager().openSession(uniqueId, null, null);
+        Objects.requireNonNull(uniqueId, "uniqueId");
+        return submit(() -> this.bootstrap.getSessionManager().openSession(uniqueId, null, null));
     }
 
     /**
      * Opens a session for a user, and saves their username.
      *
-     * <p>LuckPerms uses the saved username to find users by name, for example in commands.</p>
+     * <p>LuckPerms uses the saved username to find users by name, for example in commands. A username can only belong to one
+     * user in the storage. If another user has the same one, then it is taken away from them. Use {@link #openSession(UUID)}
+     * if this is not wanted, for example because the storage is shared with a Minecraft server, and the usernames of this
+     * application are not the ones of Minecraft accounts.</p>
      *
      * @param uniqueId the unique id of the user
-     * @param username the current username of the user
-     * @return the session, once the data is loaded
+     * @param username the current username of the user, with a length of up to 16 characters
+     * @return the session, once the data is loaded. Fails with an {@link IllegalArgumentException} if the username is not
+     *         valid
      * @see #openSession(UUID)
      */
     public CompletableFuture<UserSession> openSession(UUID uniqueId, String username) {
-        ensureRunning();
-        return this.bootstrap.getSessionManager().openSession(uniqueId, username, null);
+        Objects.requireNonNull(uniqueId, "uniqueId");
+        Objects.requireNonNull(username, "username");
+        return submit(() -> this.bootstrap.getSessionManager().openSession(uniqueId, username, null));
     }
 
     /**
@@ -174,10 +219,13 @@ public class LuckPermsLibrary implements AutoCloseable {
      * @return a future which completes when the command has been executed
      */
     public CompletableFuture<Void> executeCommand(LibrarySender sender, String command) {
-        ensureRunning();
-        LPLibraryPlugin<?> plugin = this.bootstrap.getPlugin();
-        CommandManager commandManager = plugin.getCommandManager();
-        return commandManager.executeCommand(plugin.getSenderFactory().wrap(sender), this.bootstrap.getCommandLabel(), ArgumentTokenizer.EXECUTE.tokenizeInput(command));
+        Objects.requireNonNull(sender, "sender");
+        Objects.requireNonNull(command, "command");
+        return submit(() -> {
+            LPLibraryPlugin<?> plugin = this.bootstrap.getPlugin();
+            CommandManager commandManager = plugin.getCommandManager();
+            return commandManager.executeCommand(plugin.getSenderFactory().wrap(sender), this.bootstrap.getCommandLabel(), ArgumentTokenizer.EXECUTE.tokenizeInput(command));
+        });
     }
 
     /**
@@ -206,13 +254,93 @@ public class LuckPermsLibrary implements AutoCloseable {
     }
 
     /**
-     * Stops LuckPerms. All open sessions are closed.
+     * Stops LuckPerms, and waits until this is done. All open sessions are closed.
+     *
+     * <p>This usually doesn't take long, but it can take up to two minutes if something is blocking LuckPerms. Use
+     * {@link #close(Duration)} to limit the time.</p>
+     *
+     * <p>If this is called by a thread of LuckPerms, for example in a callback of a future, then it only starts to stop
+     * LuckPerms, because it is not possible to wait until this thread is finished.</p>
      */
     @Override
-    public synchronized void close() {
-        if (!this.closed) {
-            this.closed = true;
+    public void close() {
+        CompletableFuture<Void> future = new CompletableFuture<>();
+        if (!startClosing(future)) {
+            future = Objects.requireNonNull(this.closeFuture);
+            if (!this.bootstrap.isWorkerThread()) {
+                await(future, null);
+            }
+            return;
+        }
+
+        if (this.bootstrap.isWorkerThread()) {
+            closeInBackground(future);
+        } else {
+            close(future);
+            await(future, null);
+        }
+    }
+
+    /**
+     * Stops LuckPerms, and waits up to the given time until this is done. All open sessions are closed.
+     *
+     * <p>If the time is not sufficient, then LuckPerms continues to stop in the background, which doesn't prevent the
+     * application from exiting.</p>
+     *
+     * @param timeout the maximum time to wait
+     * @return true if LuckPerms has stopped, false if it is still stopping. This is always the case if the method is
+     *         called by a thread of LuckPerms.
+     * @see #close()
+     */
+    public boolean close(Duration timeout) {
+        Objects.requireNonNull(timeout, "timeout");
+        CompletableFuture<Void> future = new CompletableFuture<>();
+        if (startClosing(future)) {
+            closeInBackground(future);
+        } else {
+            future = Objects.requireNonNull(this.closeFuture);
+        }
+        return !this.bootstrap.isWorkerThread() && await(future, timeout);
+    }
+
+    private synchronized boolean startClosing(CompletableFuture<Void> future) {
+        if (this.closeFuture != null) {
+            return false;
+        }
+        this.closeFuture = future;
+        return true;
+    }
+
+    private void closeInBackground(CompletableFuture<Void> future) {
+        Thread thread = new Thread(() -> close(future), "luckperms-shutdown");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    private void close(CompletableFuture<Void> future) {
+        try {
             this.bootstrap.onDisable();
+            future.complete(null);
+        } catch (Throwable e) {
+            future.completeExceptionally(e);
+        }
+    }
+
+    private static boolean await(CompletableFuture<Void> future, @Nullable Duration timeout) {
+        try {
+            if (timeout == null) {
+                future.join();
+            } else {
+                future.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
+            }
+            return true;
+        } catch (TimeoutException e) {
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (ExecutionException | CompletionException e) {
+            throw new IllegalStateException("Error whilst stopping LuckPerms", e.getCause());
         }
     }
 }

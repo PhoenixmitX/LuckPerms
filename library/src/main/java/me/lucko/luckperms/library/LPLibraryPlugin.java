@@ -151,7 +151,7 @@ public class LPLibraryPlugin<P> extends AbstractLuckPermsPlugin {
         if (getConfiguration().get(ConfigKeys.STORAGE_METHOD) == StorageType.H2) {
             String name = this.configurationAdapter.getString("storage-method", StorageType.H2.getIdentifiers().get(0));
             if (StorageType.parse(name, null) == null) {
-                throw new IllegalStateException("Unknown storage method: " + name);
+                throw new IllegalStateException("Unknown storage method: '" + name + "'");
             }
         }
 
@@ -169,9 +169,15 @@ public class LPLibraryPlugin<P> extends AbstractLuckPermsPlugin {
 
         List<String> missing = new ArrayList<>();
         required.forEach((key, getter) -> {
+            String value;
             try {
-                getter.get();
+                value = getter.get();
             } catch (NullPointerException e) {
+                value = null;
+            }
+
+            // an environment variable could be set to an empty value, which is only valid for the password
+            if (value == null || value.trim().isEmpty() && !key.equals("data.password")) {
                 missing.add(key);
             }
         });

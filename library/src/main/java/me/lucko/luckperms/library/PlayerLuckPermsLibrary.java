@@ -29,6 +29,7 @@ import net.luckperms.api.context.ContextCalculator;
 import net.luckperms.api.platform.PlayerAdapter;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -72,13 +73,18 @@ public final class PlayerLuckPermsLibrary<P> extends LuckPermsLibrary {
      * If the sessions were opened with different player instances, then each session uses the contexts of its own.
      * The most recent one is used where LuckPerms only knows the unique id.</p>
      *
+     * <p>The username is saved if the {@link PlayerPlatform#getUsername(Object) platform} provides one.</p>
+     *
      * @param player the player
-     * @return the session, once the data is loaded
+     * @return the session, once the data is loaded. Fails with an {@link IllegalArgumentException} if the username is not
+     *         valid
      */
     public CompletableFuture<UserSession> openPlayerSession(P player) {
-        ensureRunning();
-        PlayerPlatform<P> platform = this.bootstrap.getPlatform();
-        return this.bootstrap.getSessionManager().openSession(platform.getUniqueId(player), platform.getUsername(player), player);
+        Objects.requireNonNull(player, "player");
+        return submit(() -> {
+            PlayerPlatform<P> platform = this.bootstrap.getPlatform();
+            return this.bootstrap.getSessionManager().openSession(platform.getUniqueId(player), platform.getUsername(player), player);
+        });
     }
 
     /**

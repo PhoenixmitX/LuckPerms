@@ -57,7 +57,8 @@ final class LibraryPlayerSender<P> implements LibrarySender {
 
     @Override
     public String getName() {
-        return this.platform.getUsername(this.player);
+        String username = this.platform.getUsername(this.player);
+        return username != null ? username : getUniqueId().toString();
     }
 
     @Override

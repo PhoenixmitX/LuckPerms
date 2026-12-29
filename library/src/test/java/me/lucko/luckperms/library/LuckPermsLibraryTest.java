@@ -33,6 +33,7 @@ import com.zaxxer.hikari.HikariDataSource;
 import me.lucko.luckperms.common.config.ConfigKeys;
 import me.lucko.luckperms.common.config.generic.key.ConfigKey;
 import me.lucko.luckperms.common.storage.StorageType;
+import me.lucko.luckperms.common.storage.implementation.sql.connection.ConnectionFactory;
 import me.lucko.luckperms.common.storage.misc.StorageCredentials;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
@@ -49,6 +50,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 
+import javax.sql.DataSource;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -60,17 +63,28 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 public class LuckPermsLibraryTest {
 
@@ -344,6 +358,14 @@ public class LuckPermsLibraryTest {
                 .start());
         assertTrue(e.getMessage().contains("data.database, data.password"), e.getMessage());
 
+        // empty values, but the password is allowed to be empty
+        e = assertThrows(IllegalStateException.class, () -> builder(dir)
+                .settings(ImmutableMap.of("storage-method", "mariadb", "data.address", "", "data.database", " ", "data.username", "luckperms", "data.password", ""))
+                .start());
+        assertTrue(e.getMessage().endsWith("data.address, data.database"), e.getMessage());
+        e = assertThrows(IllegalStateException.class, () -> builder(dir).settings(ImmutableMap.of("storage-method", "")).start());
+        assertTrue(e.getMessage().contains("Unknown storage method"), e.getMessage());
+
         // credentials are not combined from different sources
         System.setProperty("luckperms.data.address", "localhost");
         try {
@@ -410,7 +432,7 @@ public class LuckPermsLibraryTest {
 
         luckPerms.close();
         luckPerms.close();
-        assertThrows(IllegalStateException.class, () -> luckPerms.openSession(UNIQUE_ID));
+        assertFails(IllegalStateException.class, () -> luckPerms.openSession(UNIQUE_ID));
         assertDoesNotThrow(() -> builder(dir).start().close());
     }
 
@@ -472,21 +494,34 @@ public class LuckPermsLibraryTest {
 
         List<Executable> calls = List.of(
                 luckPerms::getApi,
-                () -> luckPerms.loadUser(UNIQUE_ID),
-                () -> luckPerms.modifyUser(UNIQUE_ID, user -> {}),
-                () -> luckPerms.openSession(UNIQUE_ID),
-                () -> luckPerms.openSession(UNIQUE_ID, "Test"),
-                () -> luckPerms.openPlayerSession(player),
+                luckPerms::getStorageName,
                 () -> luckPerms.getUser(player),
                 luckPerms::getPlayerAdapter,
                 () -> luckPerms.registerContextCalculator((target, consumer) -> {}),
-                () -> luckPerms.executeConsoleCommand("info", message -> {}),
-                () -> luckPerms.executePlayerCommand(player, "info"),
                 () -> luckPerms.tabCompletePlayerCommand(player, "")
         );
         for (Executable call : calls) {
             assertEquals("LuckPerms is not running", assertThrows(IllegalStateException.class, call).getMessage());
         }
+
+        List<Supplier<CompletableFuture<?>>> futures = List.of(
+                () -> luckPerms.loadUser(UNIQUE_ID),
+                () -> luckPerms.modifyUser(UNIQUE_ID, user -> {}),
+                () -> luckPerms.openSession(UNIQUE_ID),
+                () -> luckPerms.openSession(UNIQUE_ID, "Test"),
+                () -> luckPerms.openPlayerSession(player),
+                () -> luckPerms.executeConsoleCommand("info", message -> {}),
+                () -> luckPerms.executePlayerCommand(player, "info")
+        );
+        for (Supplier<CompletableFuture<?>> future : futures) {
+            assertEquals("LuckPerms is not running", assertFails(IllegalStateException.class, future).getMessage());
+        }
+    }
+
+    /** Asserts that the future fails, instead of the method throwing the exception */
+    private static <T extends Throwable> T assertFails(Class<T> type, Supplier<CompletableFuture<?>> supplier) {
+        CompletableFuture<?> future = supplier.get();
+        return assertInstanceOf(type, assertThrows(CompletionException.class, future::join).getCause());
     }
 
     @Test
@@ -523,8 +558,8 @@ public class LuckPermsLibraryTest {
     @Test
     public void testUsernames(@TempDir Path dir) {
         try (LuckPermsLibrary luckPerms = builder(dir).start()) {
-            assertThrows(IllegalArgumentException.class, () -> luckPerms.openSession(UNIQUE_ID, ""));
-            assertThrows(IllegalArgumentException.class, () -> luckPerms.openSession(UNIQUE_ID, "a".repeat(17)));
+            assertFails(IllegalArgumentException.class, () -> luckPerms.openSession(UNIQUE_ID, ""));
+            assertFails(IllegalArgumentException.class, () -> luckPerms.openSession(UNIQUE_ID, "a".repeat(17)));
             assertFalse(isOnline(luckPerms));
 
             luckPerms.openSession(UNIQUE_ID, "a".repeat(16)).join().close();
@@ -565,6 +600,178 @@ public class LuckPermsLibraryTest {
             for (int i = 0; i < 100; i++) {
                 assertTrue(session1.hasPermission("test.world"));
                 assertFalse(session2.hasPermission("test.world"));
+            }
+        }
+    }
+
+    @Test
+    public void testPlayersWithoutUsernames(@TempDir Path dir) {
+        // the storage is shared with an application where the usernames mean something else
+        UUID other = UUID.randomUUID();
+
+        List<String> messages = new CopyOnWriteArrayList<>();
+        PlayerPlatform<TestPlayer> platform = new PlayerPlatform<TestPlayer>() {
+            @Override
+            public Class<TestPlayer> getPlayerClass() {
+                return TestPlayer.class;
+            }
+
+            @Override
+            public UUID getUniqueId(TestPlayer player) {
+                return player.uniqueId;
+            }
+
+            @Override
+            public String getUsername(TestPlayer player) {
+                return null;
+            }
+
+            @Override
+            public void sendMessage(TestPlayer player, Component message) {
+                messages.add(PlainTextComponentSerializer.plainText().serialize(message));
+            }
+        };
+
+        try (PlayerLuckPermsLibrary<TestPlayer> luckPerms = builder(dir).setting(ConfigKeys.COMMANDS_RATE_LIMIT, false).start(platform)) {
+            luckPerms.registerContextCalculator(ContextCalculator.forSingleContext("world", (TestPlayer player) -> player.world));
+            luckPerms.openSession(other, "Notch").join().close();
+            addNodes(luckPerms, Node.builder("test.world").withContext("world", "a").build(), Node.builder("luckperms.*").build());
+
+            TestPlayer player = new TestPlayer(UNIQUE_ID, "Notch", "a");
+            try (UserSession session = luckPerms.openPlayerSession(player).join()) {
+                assertEquals(other, luckPerms.getApi().getUserManager().lookupUniqueId("Notch").join());
+                assertEquals("notch", luckPerms.getApi().getUserManager().lookupUsername(other).join());
+
+                // everything else works as usual
+                assertTrue(isOnline(luckPerms));
+                assertSame(player, luckPerms.getBootstrap().getPlayer(UNIQUE_ID).orElse(null));
+                assertTrue(session.hasPermission("test.world"));
+                assertTrue(session.getUser().getCachedData().getPermissionData().checkPermission("test.world").asBoolean());
+
+                luckPerms.executePlayerCommand(player, "creategroup staff").join();
+                assertTrue(luckPerms.getApi().getGroupManager().isLoaded("staff"), messages.toString());
+                messages.clear();
+                luckPerms.executePlayerCommand(player, "log recent").join();
+                assertTrue(messages.toString().contains(UNIQUE_ID.toString()), messages.toString());
+            }
+        }
+
+        assertNull(PlayerPlatform.of(TestPlayer.class, player -> player.uniqueId).getUsername(new TestPlayer(UNIQUE_ID, "Notch", "a")));
+    }
+
+    @Test
+    public void testApplicationIsAbleToExit(@TempDir Path dir) {
+        Set<Thread> before = Thread.getAllStackTraces().keySet();
+        try (LuckPermsLibrary luckPerms = builder(dir).start()) {
+            luckPerms.executeConsoleCommand("info", message -> {}).join();
+            luckPerms.openSession(UNIQUE_ID).join().close();
+
+            for (Thread thread : Thread.getAllStackTraces().keySet()) {
+                assertTrue(thread.isDaemon() || before.contains(thread), thread.getName());
+            }
+        }
+    }
+
+    @Test
+    public void testCloseWithTimeout(@TempDir Path dir) throws Exception {
+        LuckPermsLibrary luckPerms = builder(dir).start();
+        assertTrue(luckPerms.close(Duration.ofSeconds(30)));
+        assertTrue(luckPerms.close(Duration.ZERO));
+
+        // something is blocking a thread of LuckPerms
+        LuckPermsLibrary blocked = builder(dir).start();
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch finish = new CountDownLatch(1);
+        blocked.modifyUser(UNIQUE_ID, user -> {
+            started.countDown();
+            try {
+                finish.await();
+            } catch (InterruptedException e) {
+                throw new RuntimeException(e);
+            }
+        });
+        assertTrue(started.await(5, TimeUnit.SECONDS));
+
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> assertFalse(blocked.close(Duration.ofMillis(200))));
+        assertFails(IllegalStateException.class, () -> blocked.loadUser(UNIQUE_ID));
+
+        // it continues in the background
+        finish.countDown();
+        assertTrue(blocked.close(Duration.ofSeconds(30)));
+        assertThrows(IllegalStateException.class, LuckPermsProvider::get);
+        blocked.close();
+    }
+
+    @Test
+    public void testCloseInCallback(@TempDir Path dir) {
+        LuckPermsLibrary luckPerms1 = builder(dir).start();
+        CompletableFuture<Void> closed = new CompletableFuture<>();
+        luckPerms1.modifyUser(UNIQUE_ID, user -> {
+            luckPerms1.close();
+            closed.complete(null);
+        });
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> closed.join());
+        assertTimeoutPreemptively(Duration.ofSeconds(30), () -> luckPerms1.close());
+
+        LuckPermsLibrary luckPerms2 = builder(dir).start();
+        CompletableFuture<Boolean> result = new CompletableFuture<>();
+        luckPerms2.modifyUser(UNIQUE_ID, user -> result.complete(luckPerms2.close(Duration.ofSeconds(30))));
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> assertFalse(result.join()));
+        assertTrue(luckPerms2.close(Duration.ofSeconds(30)));
+    }
+
+    @Test
+    public void testStorageName(@TempDir Path dir) {
+        try (LuckPermsLibrary luckPerms = builder(dir).start()) {
+            assertEquals("H2", luckPerms.getStorageName());
+        }
+    }
+
+    @Test
+    public void testConnectionsOfApplicationAreRestored(@TempDir Path dir) throws Exception {
+        AtomicInteger networkTimeout = new AtomicInteger(900_000);
+        Set<Integer> usedNetworkTimeouts = ConcurrentHashMap.newKeySet();
+
+        // always the same connection, without a pool which resets it
+        try (Connection connection = DriverManager.getConnection("jdbc:h2:" + dir.resolve("application").toAbsolutePath())) {
+            connection.setAutoCommit(false);
+
+            Connection shared = (Connection) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{Connection.class}, (proxy, method, args) -> {
+                switch (method.getName()) {
+                    case "close":
+                        return null;
+                    case "getNetworkTimeout": // not supported by H2
+                        return networkTimeout.get();
+                    case "setNetworkTimeout":
+                        networkTimeout.set((int) args[1]);
+                        return null;
+                    default:
+                        if (method.getName().startsWith("prepareStatement") || method.getName().equals("createStatement")) {
+                            usedNetworkTimeouts.add(networkTimeout.get());
+                            assertTrue(connection.getAutoCommit());
+                        }
+                        return method.invoke(connection, args);
+                }
+            });
+            DataSource dataSource = mock(DataSource.class);
+            when(dataSource.getConnection()).thenReturn(shared);
+
+            ConnectionFactory connectionFactory = LibraryStorageFactory.createConnectionFactory(dataSource);
+            for (int hostNetworkTimeout : new int[]{900_000, 0, 5_000}) {
+                networkTimeout.set(hostNetworkTimeout);
+                usedNetworkTimeouts.clear();
+
+                Connection lent = connectionFactory.getConnection();
+                try (Statement statement = lent.createStatement()) {
+                    statement.execute("SELECT 1");
+                }
+                lent.close();
+                lent.close();
+
+                // the shorter one is used
+                assertEquals(Set.of(hostNetworkTimeout == 5_000 ? 5_000 : 30_000), usedNetworkTimeouts);
+                assertEquals(hostNetworkTimeout, networkTimeout.get());
+                assertFalse(connection.getAutoCommit());
             }
         }
     }

@@ -46,6 +46,12 @@ import java.util.logging.Logger;
 
 /**
  * Builder for {@link LuckPermsLibrary}.
+ *
+ * <p>LuckPerms downloads translations of its messages shortly after it was started, and updates them once per week. This
+ * can be disabled if the application doesn't show any messages of LuckPerms:</p>
+ * <blockquote><pre>
+ *     builder.setting(ConfigKeys.AUTO_INSTALL_TRANSLATIONS, false);
+ * </pre></blockquote>
  */
 public final class LuckPermsLibraryBuilder {
     private @Nullable Path dataDirectory;
@@ -107,9 +113,12 @@ public final class LuckPermsLibraryBuilder {
      * <p>Supports MariaDB, MySQL, PostgreSQL and H2. The storage method and the connection details in the configuration
      * are ignored.</p>
      *
-     * <p>The data source should be a connection pool, which resets the auto-commit mode when a connection is returned.
-     * It is not closed by LuckPerms, and needs to stay open until {@link LuckPermsLibrary#close()} returns. LuckPerms
-     * permanently uses one of the connections if the database is PostgreSQL.</p>
+     * <p>The data source should be a connection pool. It is not closed by LuckPerms, and needs to stay open until
+     * {@link LuckPermsLibrary#close()} returns. LuckPerms permanently uses one of the connections if the database is
+     * PostgreSQL.</p>
+     *
+     * <p>Statements of LuckPerms fail if the database does not respond for 30 seconds, like they do without a data source.
+     * The time to obtain a connection depends on the data source, and is not limited by LuckPerms.</p>
      *
      * @param dataSource the data source
      * @return this builder
@@ -130,7 +139,11 @@ public final class LuckPermsLibraryBuilder {
      *
      * <p>Options set using system properties or environment variables have priority over options set here. If an option
      * consists of multiple values, like the database credentials, then none of the values set here are used if at least
-     * one of them is set there.</p>
+     * one of them is set there. An empty environment variable is not the same as one which is not set, and replaces the
+     * option with an empty value.</p>
+     *
+     * <p>There are no default values for the database credentials, unless the {@link #useConfigFile(boolean) configuration
+     * file} is used.</p>
      *
      * @param key the key, see {@link ConfigKeys}
      * @param value the value
@@ -185,6 +198,8 @@ public final class LuckPermsLibraryBuilder {
 
     /**
      * Starts LuckPerms, for an application which doesn't have its own players.
+     *
+     * <p>Waits until LuckPerms is ready to be used.</p>
      *
      * @return the running instance
      * @throws IllegalStateException if LuckPerms is already running, or if it was not able to start - for example

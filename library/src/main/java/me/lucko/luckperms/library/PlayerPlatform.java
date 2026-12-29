@@ -26,6 +26,7 @@
 package me.lucko.luckperms.library;
 
 import net.kyori.adventure.text.Component;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Locale;
 import java.util.Objects;
@@ -44,11 +45,11 @@ public interface PlayerPlatform<P> {
      *
      * @param playerClass the class used to represent players
      * @param uniqueIdFunction gets the unique id of a player
-     * @param usernameFunction gets the username of a player
+     * @param usernameFunction gets the username of a player, see {@link #getUsername(Object)}
      * @param <P> the player type
      * @return the platform
      */
-    static <P> PlayerPlatform<P> of(Class<P> playerClass, Function<? super P, UUID> uniqueIdFunction, Function<? super P, String> usernameFunction) {
+    static <P> PlayerPlatform<P> of(Class<P> playerClass, Function<? super P, UUID> uniqueIdFunction, Function<? super P, ? extends @Nullable String> usernameFunction) {
         Objects.requireNonNull(playerClass, "playerClass");
         Objects.requireNonNull(uniqueIdFunction, "uniqueIdFunction");
         Objects.requireNonNull(usernameFunction, "usernameFunction");
@@ -64,10 +65,24 @@ public interface PlayerPlatform<P> {
             }
 
             @Override
-            public String getUsername(P player) {
+            public @Nullable String getUsername(P player) {
                 return usernameFunction.apply(player);
             }
         };
+    }
+
+    /**
+     * Creates a {@link PlayerPlatform} for an application which doesn't let players execute LuckPerms commands, and
+     * doesn't want LuckPerms to save their usernames.
+     *
+     * @param playerClass the class used to represent players
+     * @param uniqueIdFunction gets the unique id of a player
+     * @param <P> the player type
+     * @return the platform
+     * @see #getUsername(Object)
+     */
+    static <P> PlayerPlatform<P> of(Class<P> playerClass, Function<? super P, UUID> uniqueIdFunction) {
+        return of(playerClass, uniqueIdFunction, player -> null);
     }
 
     /**
@@ -88,10 +103,16 @@ public interface PlayerPlatform<P> {
     /**
      * Gets the username of a player.
      *
+     * <p>The username is saved when a session is opened for the player, and is used to find users by name. A username can
+     * only belong to one user in the storage. If another user has the same one, then it is taken away from them.</p>
+     *
+     * <p>Return null if this is not wanted, for example because the storage is shared with a Minecraft server, and the
+     * usernames of this application are not the ones of Minecraft accounts.</p>
+     *
      * @param player the player
-     * @return the username
+     * @return the username with a length of up to 16 characters, or null if LuckPerms should not save it
      */
-    String getUsername(P player);
+    @Nullable String getUsername(P player);
 
     /**
      * Gets the locale messages to a player are translated to.
