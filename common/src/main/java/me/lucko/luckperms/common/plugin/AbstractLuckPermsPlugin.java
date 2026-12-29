@@ -322,6 +322,14 @@ public abstract class AbstractLuckPermsPlugin implements LuckPermsPlugin {
         // shutdown async executor pool
         getBootstrap().getScheduler().shutdownExecutor();
 
+        // shutdown command executor
+        if (getCommandManager() != null) {
+            getCommandManager().close();
+        }
+
+        // remove translations
+        this.translationManager.close();
+
         // shutdown okhttp
         this.httpClient.dispatcher().executorService().shutdown();
         this.httpClient.connectionPool().evictAll();

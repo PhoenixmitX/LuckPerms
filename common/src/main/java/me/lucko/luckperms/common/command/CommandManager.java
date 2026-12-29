@@ -148,6 +148,10 @@ public class CommandManager {
         return this.tabCompletions;
     }
 
+    public void close() {
+        this.executor.shutdown();
+    }
+
     @VisibleForTesting
     public Map<String, Command<?>> getMainCommands() {
         return this.mainCommands;

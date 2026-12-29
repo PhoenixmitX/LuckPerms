@@ -115,6 +115,16 @@ public class TranslationManager {
     }
 
     /**
+     * Removes the translations from the global translator.
+     */
+    public void close() {
+        if (this.registry != null) {
+            GlobalTranslator.translator().removeSource(this.registry);
+            this.registry = null;
+        }
+    }
+
+    /**
      * Loads the base (English) translations from the jar file.
      */
     private void loadFromResourceBundle() {
